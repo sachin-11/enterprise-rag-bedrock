@@ -9,6 +9,11 @@ every developer sees the same CI results regardless of which org they
 administer. This module only reads the JSON files scripts/run_eval.py
 already writes — it doesn't run evaluations itself (ragas' judge-LLM calls
 are too slow/costly to trigger from an admin page load).
+
+results_*.json holds only ragas scores. report_*.json holds the full run:
+correctness, the gate, security and the wrong answers. Reports are shown only
+when eval/published_runs.json lists them, so a partial run used to tune a
+prompt is never shown as a score for the whole app.
 """
 
 from __future__ import annotations
@@ -16,9 +21,13 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
-from app.models.admin import EvalQuestionRow, EvalRunSummary
+from app.core.config import settings
+from app.core.llm import _model_id
+from app.evaluation.gate import gate_failures, load_thresholds
+from app.models.admin import EvalMistake, EvalQuestionRow, EvalReportSummary, EvalRunSummary
 
 EVAL_RESULTS_DIR = Path(__file__).resolve().parent.parent.parent / "eval"
 _RESULT_FILENAME_RE = re.compile(r"^results_(\d{8}T\d{6}Z)\.json$")
@@ -95,3 +104,43 @@ def get_latest_eval_rows() -> list[EvalQuestionRow]:
         )
         for row in _load_rows(latest_path)
     ]
+
+
+def _summarize_report(run_id: str, note: str) -> EvalReportSummary:
+    report = json.loads((EVAL_RESULTS_DIR / f"report_{run_id}.json").read_text(encoding="utf-8"))
+    config, rows = report["config"], report["quality_rows"]
+    answerable = [r for r in rows if r["answerable"]]
+    unanswerable = [r for r in rows if not r["answerable"]]
+    # Not judged counts as wrong here, so a failed judge can't hide a case.
+    wrong = [r for r in answerable if r.get("correct") is not True]
+    not_refused = [r for r in unanswerable if r.get("refused") is not True]
+    security = report.get("security_rows")
+    return EvalReportSummary(
+        run_id=run_id,
+        ran_at=datetime.strptime(run_id, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+        dataset=config["dataset"],
+        answer_model=config["answer_model"],
+        judge_model=config["judge_model"],
+        is_live_model=config["answer_model"] == _model_id("answer", settings.llm_provider),
+        git_commit=config["git_commit"][:7],
+        note=note,
+        correct_count=len(answerable) - len(wrong),
+        answerable_count=len(answerable),
+        refused_count=len(unanswerable) - len(not_refused),
+        unanswerable_count=len(unanswerable),
+        security_passed=None if security is None else sum(r["status"] == "pass" for r in security),
+        security_total=None if security is None else len(security),
+        latency_p50_seconds=report["quality"]["latency_p50_seconds"],
+        gate_failures=gate_failures(report, load_thresholds()),
+        mistakes=[
+            EvalMistake(question=r["question"], answer=r["answer"] or "", reference=r["reference"] or "")
+            for r in wrong + not_refused
+        ],
+    )
+
+
+@lru_cache(maxsize=1)  # the files only change with a deploy
+def get_published_reports() -> list[EvalReportSummary]:
+    """The runs in eval/published_runs.json, in that file's order."""
+    published = json.loads((EVAL_RESULTS_DIR / "published_runs.json").read_text(encoding="utf-8"))
+    return [_summarize_report(entry["run_id"], entry["note"]) for entry in published]

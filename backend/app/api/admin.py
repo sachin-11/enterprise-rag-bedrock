@@ -241,7 +241,8 @@ async def get_eval(current_user: RequestContext = Depends(require_admin_context)
     """
     history = await run_in_threadpool(eval_service.get_eval_history)
     latest_rows = await run_in_threadpool(eval_service.get_latest_eval_rows)
-    return EvalResponse(history=history, latest_rows=latest_rows)
+    reports = await run_in_threadpool(eval_service.get_published_reports)
+    return EvalResponse(history=history, latest_rows=latest_rows, reports=reports)
 
 
 @router.get("/live-quality", response_model=LiveQualityResponse)

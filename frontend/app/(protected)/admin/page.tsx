@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { EvalReports } from "../../components/EvalReports";
 import MarkdownContent from "../../components/MarkdownContent";
 import { useAuth } from "../../context/AuthProvider";
 import {
@@ -883,12 +884,32 @@ export default function AdminPage() {
           )}
         </section>
 
+        {/* Answer quality tests */}
+        {evalResult?.reports && evalResult.reports.length > 0 && (
+          <section className="mb-8">
+            <h2 className="mb-1 text-sm font-semibold text-gray-900">Answer quality tests</h2>
+            <p className="mb-3 text-xs text-gray-500">
+              Fixed test questions about a made-up company, run through the real chat pipeline and graded by a separate
+              model. Not live traffic. &quot;Dev&quot; questions were used for tuning; &quot;holdout&quot; questions were
+              not.
+            </p>
+            <EvalReports reports={evalResult.reports} />
+          </section>
+        )}
+
         {/* RAG quality eval */}
         <section className="mb-8">
-          <h2 className="mb-1 text-sm font-semibold text-gray-900">RAG quality eval</h2>
+          <h2 className="mb-1 text-sm font-semibold text-gray-900">Ragas scores</h2>
           <p className="mb-3 text-xs text-gray-500">
             Ragas scores from <code className="rounded bg-gray-100 px-1 py-0.5">scripts/run_eval.py</code> against
             the fixed test set — not live traffic, so this only updates when someone runs the eval script.
+            {evalResult !== null && evalResult.history.length > 0 && (
+              <>
+                {" "}
+                Last run:{" "}
+                {new Date(evalResult.history[evalResult.history.length - 1].ran_at).toLocaleString()}.
+              </>
+            )}
           </p>
 
           {evalResult === null && !loadError && (
