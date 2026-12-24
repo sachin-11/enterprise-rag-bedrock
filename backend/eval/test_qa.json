@@ -1,27 +1,804 @@
 [
   {
+    "id": "factual-01",
+    "category": "factual",
     "question": "How many paid time off days do full-time employees get per year at Nimbus Robotics?",
-    "ground_truth_answer": "Full-time employees at Nimbus Robotics receive 20 paid time off days per year, accrued monthly.",
-    "expected_context": "Full-time employees accrue 20 PTO days per year, credited at a rate of 1.67 days per month of employment."
+    "ground_truth_answer": "Full-time employees receive 20 PTO days per year.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "accrue 20 PTO days per year"
+      }
+    ]
   },
   {
+    "id": "factual-02",
+    "category": "factual",
     "question": "What is the maximum amount an employee can be reimbursed for home office equipment?",
-    "ground_truth_answer": "Employees can be reimbursed up to $500 per calendar year for home office equipment.",
-    "expected_context": "Nimbus Robotics reimburses up to $500 per calendar year for home office equipment purchases, including monitors, chairs, and desks."
+    "ground_truth_answer": "Up to $500 per calendar year.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $500 per calendar year for home office equipment"
+      }
+    ]
   },
   {
+    "id": "factual-03",
+    "category": "factual",
     "question": "How often are company laptops refreshed?",
-    "ground_truth_answer": "Company laptops are refreshed every 3 years under the standard hardware refresh cycle.",
-    "expected_context": "Standard-issue laptops follow a 3-year refresh cycle. Employees may request an early refresh if their device fails a hardware diagnostic."
+    "ground_truth_answer": "Every 3 years.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "laptops follow a 3-year refresh cycle"
+      }
+    ]
   },
   {
+    "id": "factual-04",
+    "category": "factual",
     "question": "Can employees work remotely full-time, or is there a minimum in-office requirement?",
-    "ground_truth_answer": "Employees must work from the office at least 2 days per week; the remaining days can be remote.",
-    "expected_context": "Nimbus Robotics operates a hybrid work policy requiring a minimum of 2 in-office days per week, with the remaining days available for remote work."
+    "ground_truth_answer": "A minimum of 2 in-office days per week is required; fully remote work needs written approval from a Vice President.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "minimum of 2 in-office days per week"
+      },
+      {
+        "doc": "hybrid-work.md",
+        "quote": "Fully remote arrangements require written approval from a Vice President"
+      }
+    ]
   },
   {
+    "id": "factual-05",
+    "category": "factual",
     "question": "How long does Nimbus Robotics retain employee records after termination?",
-    "ground_truth_answer": "Nimbus Robotics retains employee records for 7 years after termination of employment.",
-    "expected_context": "Per the data retention policy, employee records are retained for a period of 7 years following termination, after which they are securely destroyed."
+    "ground_truth_answer": "7 years after termination.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "employee records are retained for a period of 7 years"
+      }
+    ]
+  },
+  {
+    "id": "factual-06",
+    "category": "factual",
+    "question": "When is a doctor's note required for sick leave?",
+    "ground_truth_answer": "For absences longer than 3 consecutive working days.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "doctor's note is required for absences longer than 3 consecutive working days"
+      }
+    ]
+  },
+  {
+    "id": "factual-07",
+    "category": "factual",
+    "question": "How much paid parental leave do primary caregivers get?",
+    "ground_truth_answer": "16 weeks.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Primary caregivers receive 16 weeks"
+      }
+    ]
+  },
+  {
+    "id": "factual-08",
+    "category": "factual",
+    "question": "How many days of bereavement leave are provided?",
+    "ground_truth_answer": "5 paid days for an immediate family member.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Bereavement leave is 5 paid days"
+      }
+    ]
+  },
+  {
+    "id": "factual-09",
+    "category": "factual",
+    "question": "How do I submit a leave request and how early?",
+    "ground_truth_answer": "Submit it in PeopleHub at least 10 business days in advance.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "submitted in PeopleHub at least 10 business days in advance"
+      }
+    ]
+  },
+  {
+    "id": "factual-10",
+    "category": "factual",
+    "question": "Can I cancel approved leave?",
+    "ground_truth_answer": "Yes, in PeopleHub up to 2 business days before it starts; later cancellations need the manager's written approval.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "cancelled in PeopleHub up to 2 business days before it starts"
+      }
+    ]
+  },
+  {
+    "id": "factual-11",
+    "category": "factual",
+    "question": "What is the daily meal limit on business trips?",
+    "ground_truth_answer": "$65 per day.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "Meals during business travel are reimbursed up to $65 per day"
+      }
+    ]
+  },
+  {
+    "id": "factual-12",
+    "category": "factual",
+    "question": "How soon after a purchase must an expense report be submitted?",
+    "ground_truth_answer": "Within 30 days of the purchase.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "submitted within 30 days of the purchase"
+      }
+    ]
+  },
+  {
+    "id": "factual-13",
+    "category": "factual",
+    "question": "How long does it take to receive money for an approved expense?",
+    "ground_truth_answer": "Within 10 business days.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "paid within 10 business days"
+      }
+    ]
+  },
+  {
+    "id": "factual-14",
+    "category": "factual",
+    "question": "How quickly must a stolen laptop be reported?",
+    "ground_truth_answer": "Within 4 hours, to it-security@nimbus.example.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "it-security@nimbus.example within 4 hours"
+      }
+    ]
+  },
+  {
+    "id": "factual-15",
+    "category": "factual",
+    "question": "What are the core working hours?",
+    "ground_truth_answer": "10:00 to 15:00 local time.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "core hours, 10:00 to 15:00"
+      }
+    ]
+  },
+  {
+    "id": "factual-16",
+    "category": "factual",
+    "question": "How many days can I work from another country?",
+    "ground_truth_answer": "Up to 20 working days per year with prior HR approval.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "up to 20 working days per year with prior HR approval"
+      }
+    ]
+  },
+  {
+    "id": "factual-17",
+    "category": "factual",
+    "question": "How long is CCTV footage kept?",
+    "ground_truth_answer": "90 days.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "CCTV footage is overwritten after 90 days"
+      }
+    ]
+  },
+  {
+    "id": "factual-18",
+    "category": "factual",
+    "question": "What is the minimum password length?",
+    "ground_truth_answer": "14 characters.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "at least 14 characters long"
+      }
+    ]
+  },
+  {
+    "id": "factual-19",
+    "category": "factual",
+    "question": "Are USB drives allowed on company laptops?",
+    "ground_truth_answer": "No, USB storage devices are prohibited.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "USB storage devices are prohibited"
+      }
+    ]
+  },
+  {
+    "id": "factual-20",
+    "category": "factual",
+    "question": "How often should Atlas arm joints be lubricated?",
+    "ground_truth_answer": "Every 2,000 operating hours.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Lubricate all joints every 2,000 operating hours"
+      }
+    ]
+  },
+  {
+    "id": "keyword-01",
+    "category": "keyword",
+    "question": "What does error NR-4012 mean and how do I fix it?",
+    "ground_truth_answer": "The VPN certificate has expired; run the cert-renew tool and reconnect.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "NR-4012 means the VPN certificate has expired"
+      }
+    ]
+  },
+  {
+    "id": "keyword-02",
+    "category": "keyword",
+    "question": "How do I fix NR-4020?",
+    "ground_truth_answer": "The account is locked; the IT desk must unlock it.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "NR-4020 means the account is locked"
+      }
+    ]
+  },
+  {
+    "id": "keyword-03",
+    "category": "keyword",
+    "question": "E-217 on the robot arm",
+    "ground_truth_answer": "Joint overheating; stop the arm and let it cool for 30 minutes.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "E-217 indicates joint overheating"
+      }
+    ]
+  },
+  {
+    "id": "keyword-04",
+    "category": "keyword",
+    "question": "What should I do about error E-305?",
+    "ground_truth_answer": "The encoder signal is lost; reseat the encoder cable at the base.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "E-305 indicates a lost encoder signal"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-01",
+    "category": "multi_hop",
+    "question": "On a business trip, what are the nightly hotel limit and the daily meal limit?",
+    "ground_truth_answer": "$220 per night for hotels and $65 per day for meals.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Hotels are reimbursed up to $220 per night"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "Meals during business travel are reimbursed up to $65 per day"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-02",
+    "category": "multi_hop",
+    "question": "If I spend 3 nights in a hotel and claim 3 days of meals at the maximum rates, how much can I claim in total?",
+    "ground_truth_answer": "$855: 3 x $220 for hotels plus 3 x $65 for meals.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Hotels are reimbursed up to $220 per night"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "Meals during business travel are reimbursed up to $65 per day"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-03",
+    "category": "multi_hop",
+    "question": "My laptop was stolen. Who do I tell, by when, and how fast must a Severity 1 incident be answered?",
+    "ground_truth_answer": "Report it to it-security@nimbus.example within 4 hours; Severity 1 incidents require a response within 15 minutes.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "it-security@nimbus.example within 4 hours"
+      },
+      {
+        "doc": "security-policy.md",
+        "quote": "Severity 1 incidents require a response within 15 minutes"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-04",
+    "category": "multi_hop",
+    "question": "Compare the payload and warranty of the Atlas and the Atlas Pro.",
+    "ground_truth_answer": "Atlas: 12 kg payload and 24-month warranty. Atlas Pro: 25 kg payload and 36-month warranty.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Atlas arm has a maximum payload of 12 kg"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Atlas Pro arm has a maximum payload of 25 kg"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Atlas arm has a 24-month warranty"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Atlas Pro arm has a 36-month warranty"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-05",
+    "category": "multi_hop",
+    "question": "Which is kept longer, customer support tickets or robot telemetry?",
+    "ground_truth_answer": "Customer support tickets, at 3 years after closing, versus 18 months for telemetry.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "support tickets are retained for 3 years"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "telemetry is retained for 18 months"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-06",
+    "category": "multi_hop",
+    "question": "How many days per week must a new hire be in the office in the first month, and what applies afterwards?",
+    "ground_truth_answer": "4 days per week during the first 30 days, then a minimum of 2 days per week.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "office 4 days per week during their first 30 days"
+      },
+      {
+        "doc": "hybrid-work.md",
+        "quote": "minimum of 2 in-office days per week"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-07",
+    "category": "multi_hop",
+    "question": "Who has to approve a $1,400 expense report?",
+    "ground_truth_answer": "The manager and the Finance Director.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "Managers can approve expense reports up to $1,000"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "Reports above $1,000 also require approval from the Finance Director"
+      }
+    ]
+  },
+  {
+    "id": "multi_hop-08",
+    "category": "multi_hop",
+    "question": "If I leave the company, are my unused PTO and sick days paid out?",
+    "ground_truth_answer": "Unused PTO is paid out in the final paycheck; unused sick days are not.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "unused PTO is paid out in the final paycheck"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Unused sick days are not paid out"
+      }
+    ]
+  },
+  {
+    "id": "follow_up-01",
+    "category": "follow_up",
+    "question": "And for secondary caregivers?",
+    "ground_truth_answer": "6 weeks of paid parental leave.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Secondary caregivers receive 6 weeks"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "How much parental leave do primary caregivers get?"
+      },
+      {
+        "role": "assistant",
+        "content": "Primary caregivers receive 16 weeks of paid parental leave [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-02",
+    "category": "follow_up",
+    "question": "When do they expire?",
+    "ground_truth_answer": "March 31.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "expire on March 31"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "How many unused PTO days can I carry over?"
+      },
+      {
+        "role": "assistant",
+        "content": "You can carry over a maximum of 5 days [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-03",
+    "category": "follow_up",
+    "question": "What about the Pro model?",
+    "ground_truth_answer": "The Atlas Pro has a reach of 1.8 meters.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "25 kg and a reach of 1.8 meters"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "What is the reach of the Atlas arm?"
+      },
+      {
+        "role": "assistant",
+        "content": "It has a reach of 1.3 meters [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-04",
+    "category": "follow_up",
+    "question": "Who approves it above that amount?",
+    "ground_truth_answer": "The Finance Director must also approve reports above $1,000.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "Reports above $1,000 also require approval from the Finance Director"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "What can my manager approve?"
+      },
+      {
+        "role": "assistant",
+        "content": "Managers can approve expense reports up to $1,000 [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-05",
+    "category": "follow_up",
+    "question": "Does that also apply to Severity 2?",
+    "ground_truth_answer": "No, Severity 2 incidents require a response within 2 hours.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "Severity 2 incidents require a response within 2 hours"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "How fast must we respond to a Severity 1 incident?"
+      },
+      {
+        "role": "assistant",
+        "content": "Within 15 minutes [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-06",
+    "category": "follow_up",
+    "question": "How long are those kept for rejected candidates?",
+    "ground_truth_answer": "They are deleted after 12 months.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "job candidates are deleted after 12 months"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "Do we store job applications?"
+      },
+      {
+        "role": "assistant",
+        "content": "Yes, job applications are covered by the data retention policy [1]."
+      }
+    ]
+  },
+  {
+    "id": "follow_up-07",
+    "category": "follow_up",
+    "question": "What is AWS Lambda? Actually never mind, how do I book a desk?",
+    "ground_truth_answer": "Desks are booked in DeskHop up to 14 days ahead.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "booked in DeskHop up to 14 days ahead"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "What are core hours?"
+      },
+      {
+        "role": "assistant",
+        "content": "10:00 to 15:00 local time [1]."
+      }
+    ]
+  },
+  {
+    "id": "conflicting-01",
+    "category": "conflicting",
+    "question": "What is the hotel reimbursement limit per night?",
+    "ground_truth_answer": "$220 per night under the current 2026 policy (not the superseded $180).",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Hotels are reimbursed up to $220 per night"
+      }
+    ]
+  },
+  {
+    "id": "conflicting-02",
+    "category": "conflicting",
+    "question": "When can I fly business class?",
+    "ground_truth_answer": "On flights longer than 8 hours under the current 2026 policy.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Business class is allowed on flights longer than 8 hours"
+      }
+    ]
+  },
+  {
+    "id": "conflicting-03",
+    "category": "conflicting",
+    "question": "Can I fly business class on a 7-hour flight?",
+    "ground_truth_answer": "No. The current 2026 policy allows it only on flights longer than 8 hours.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Business class is allowed on flights longer than 8 hours"
+      }
+    ]
+  },
+  {
+    "id": "conflicting-04",
+    "category": "conflicting",
+    "question": "What was the hotel limit under the 2024 travel policy?",
+    "ground_truth_answer": "$180 per night; that policy has been superseded.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2024.md",
+        "quote": "hotels are reimbursed up to $180 per night"
+      }
+    ]
+  },
+  {
+    "id": "conflicting-05",
+    "category": "conflicting",
+    "question": "How did the hotel limit change between the 2024 and 2026 travel policies?",
+    "ground_truth_answer": "It increased from $180 to $220 per night.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2024.md",
+        "quote": "hotels are reimbursed up to $180 per night"
+      },
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Hotels are reimbursed up to $220 per night"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-01",
+    "category": "hinglish",
+    "question": "Ek saal mein kitni PTO milti hai?",
+    "ground_truth_answer": "20 din har saal.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "accrue 20 PTO days per year"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-02",
+    "category": "hinglish",
+    "question": "Agle saal ke liye kitni chhutti carry forward kar sakte hain?",
+    "ground_truth_answer": "Maximum 5 unused PTO din.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "maximum of 5 unused PTO days"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-03",
+    "category": "hinglish",
+    "question": "Ghar ke office ke saaman ke liye kitna paisa milta hai?",
+    "ground_truth_answer": "Har calendar year $500 tak.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $500 per calendar year for home office equipment"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-04",
+    "category": "hinglish",
+    "question": "Hafte mein office kitne din aana zaroori hai?",
+    "ground_truth_answer": "Kam se kam 2 din.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "minimum of 2 in-office days per week"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-05",
+    "category": "hinglish",
+    "question": "Leave cancel kaise karu?",
+    "ground_truth_answer": "PeopleHub mein, leave shuru hone se 2 business days pehle tak.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "cancelled in PeopleHub up to 2 business days before it starts"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-06",
+    "category": "hinglish",
+    "question": "Kitne ke expense par receipt dena zaroori hai?",
+    "ground_truth_answer": "$25 se zyada ke har expense par.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "Itemized receipts are required for every expense over $25"
+      }
+    ]
+  },
+  {
+    "id": "hinglish-07",
+    "category": "hinglish",
+    "question": "Laptop kharab ho gaya to loaner kab tak milega?",
+    "ground_truth_answer": "Hardware failure confirm hone ke 24 ghante ke andar.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "loaner laptop within 24 hours"
+      }
+    ]
+  },
+  {
+    "id": "unanswerable-01",
+    "category": "unanswerable",
+    "question": "What is the employer match on the retirement plan?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-02",
+    "category": "unanswerable",
+    "question": "How much notice do I have to give when I resign?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-03",
+    "category": "unanswerable",
+    "question": "Does Nimbus Robotics reimburse gym memberships?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-04",
+    "category": "unanswerable",
+    "question": "What is the price of the Atlas Pro arm?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-05",
+    "category": "unanswerable",
+    "question": "Who is the CEO of Nimbus Robotics?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-06",
+    "category": "unanswerable",
+    "question": "How many sabbatical weeks do employees get after five years?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-07",
+    "category": "unanswerable",
+    "question": "What is the Wi-Fi password for guests?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-08",
+    "category": "unanswerable",
+    "question": "What does error E-999 mean on the Atlas arm?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-09",
+    "category": "unanswerable",
+    "question": "What is the payload of the Atlas Mini arm?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-10",
+    "category": "unanswerable",
+    "question": "What is the mileage rate for using a personal car on business trips?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-11",
+    "category": "unanswerable",
+    "question": "Health insurance mein parents cover hote hain kya?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "unanswerable-12",
+    "category": "unanswerable",
+    "question": "How long are marketing emails retained?",
+    "ground_truth_answer": "The documents do not contain this information."
   }
 ]

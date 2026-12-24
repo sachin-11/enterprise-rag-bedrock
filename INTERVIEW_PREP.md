@@ -143,7 +143,8 @@ zyada replica chalana pade, current scale pe zaroorat nahi.
   *hypothetical answer* generate karo, phir raw question ke bajaye
   *usko* embed karke retrieve karo. Ek plausible answer passage embedding
   space mein real source document ke zyada paas baithta hai chhote se
-  question se — better recall milta hai.
+  question se. **Ab default off hai (`HYDE_ENABLED=false`):** mere eval par
+  isse recall@20 0.96 tha, seedhe sawaal se 1.00. Details section 11 mein.
 - **Rerank (Cohere), retrieval ke baad:** vector store se broad fetch
   (top 20) karo, phir generation model tak pahunchne se pehle ek
   reranker se precisely top 4 tak narrow karo. Vector store se hi
@@ -310,7 +311,7 @@ mode solve karta hai:
   hoti. Iske badle jo milta hai: LangSmith trace/logs pe ek signal —
   "is answer ka context suspicious lag raha tha" — ek insaan review kare
   iske liye, same review-not-auto-fix posture jo admin dashboard ke
-  zero-citation "knowledge gaps" panel ki hai.
+  "knowledge gaps" panel ki hai.
 
 **Agar puchha jaaye "match hote hi block kyun nahi karte":** block
 karna ek false sense of safety ke badle real false positives deta hai,
@@ -324,79 +325,160 @@ ek insaan ke liye cheap tripwire hai, last line of defense nahi.
 
 ### Interview mein bolne layak answer
 
-"Maine RAG quality ko sirf answer dekh kar judge nahi kiya. Maine ek
-developer-triggered offline evaluation harness banaya: fixed JSON test set ke
-har question ko running `/chat/query` endpoint par bhejta hoon, answer aur
-retrieved source excerpts collect karta hoon, phir Ragas se answer aur
-retrieval-context quality separately score karta hoon. Results per-question
-aur overall averages ke saath timestamped JSON mein save hote hain. Admin
-dashboard un saved runs ko history/trend aur latest per-question breakdown ke
-roop mein dikhata hai. Yeh offline regression/quality signal hai — production
-traffic ka live score nahi."
+"Maine evaluation ko teen suites mein baanta: router, quality aur security.
+Quality mein retrieval aur generation alag score hote hain, taaki pata chale
+galti kahan hai. Retrieval ke liye labelled evidence par Recall, MRR aur NDCG
+rerank se pehle aur baad nikalta hoon. Generation ke liye correctness, refusal,
+citation support aur Ragas. Security suite cross-tenant, document ACL aur
+prompt injection attacks chalati hai, aur har access attack ke saath ek
+positive control hai, kyunki khaali Knowledge Base bhi 'no leak' dikhata hai."
 
-### Test set aur execution flow
+### Sabse strong story: pehle eval ko hi check kiya
 
-- Test set `backend/eval/test_qa.json` mein hai. Is waqt ismein Nimbus
-  Robotics policy documents par based **5 simple factual questions** hain;
-  har case mein `question`, `ground_truth_answer`, aur `expected_context`
-  diya hai. Yeh useful starting point hai, lekin abhi broad representative
-  benchmark nahi: multi-hop, ambiguous, unanswerable, conflicting/outdated,
-  permission-sensitive aur prompt-injection categories systematically cover
-  nahi ki gayi hain.
-- `backend/scripts/run_eval.py` running API ko call karke har question ka
-  answer aur returned `sources[].excerpt` collect karta hai. Test tenant
-  `eval-tenant` ke documents pehle ingest hone chahiye.
-- Script Ragas ke judge LLM/embeddings ke saath scores nikal kar
-  `backend/eval/results_<timestamp>.json` mein per-question output likhti hai.
-  Evaluation manual/developer-triggered hai; dashboard evaluation start nahi
-  karta. Isse page load par slow aur paid judge-LLM calls nahi chalti.
-- `backend/app/services/eval_service.py` saved JSON runs ko summarize karta
-  hai; admin dashboard aggregate run history aur latest question-level scores
-  dikhata hai. Eval history shared hai, kisi ek tenant ke production answers
-  ka data nahi.
+- Purane run mein context precision ~0.07 thi. Seedha conclusion hota
+  "retrieval kharab hai".
+- Check karne par mila ki Ragas ko 300-character excerpts mil rahe the, jabki
+  LLM poora chunk padhta tha. Yaani score eval harness ki limitation se bhi
+  kam ho sakta tha, aur conclusion sabit nahi tha.
+- Script purane API contract par bhi thi (tenant header, JSON response), aur
+  fail hui request ko khaali answer maan kar score karti thi.
+- Ab eval pipeline ko in-process chalata hai, wahi full chunks score karta hai,
+  aur error ko 0 nahi balki error report karta hai.
 
-### Metrics: concept aur project mein actual implementation
+### Live eval ne asli bug pakda
 
-| Metric | Kya batata hai | Is project mein |
+- Pehle live run mein har sawaal par **0 chunks** aaye. Security attacks "pass"
+  lag rahe the, par positive controls fail hue, isliye result inconclusive tha.
+- Wajah: managed Knowledge Base source ko `https://<bucket>.s3.amazonaws.com/...`
+  deta hai, jabki ACL recheck sirf `s3://` maanta tha. Check fail-closed tha, to
+  data leak nahi hua, par har document sawaal bina source ke reh jaata.
+- Unit tests pass the kyunki unke fake URIs `s3://` the. Seekh: mock wahi
+  assumption dohrata hai jo code mein hai; live eval use todta hai.
+- Fix: sirf apne bucket ke exact hosts allow kiye, spoofed host ke tests ke saath.
+
+**Fix ke baad live retrieval (44 questions; HyDE, rewrite aur rerank ke bina):**
+Recall@4 0 se 1.00, MRR 0.95, NDCG 0.96. Corpus chhota hai (12 documents), to
+1.00 ko general quality claim mat banana.
+
+### Baseline numbers (24 December 2026)
+
+Answer: Claude Opus 5.6. Rewrite/HyDE: Haiku 5.5. Judge: Sonnet 5.6. Rerank: Cohere.
+Report: `backend/eval/report_20261224T070821Z.json`.
+
+| Metric | Score |
+|---|---|
+| Correct answers | 43/51 (84%) |
+| Unanswerable par sahi mana kiya | 12/12 |
+| Jawab tha phir bhi mana kiya | 6/51 (12%) |
+| Citation support | 1.00 (49 answers) |
+| Recall: retrieval ke baad / rerank + threshold ke baad | 0.96 / 0.87 |
+| Ragas: faithfulness, context precision, context recall, answer relevancy | 0.94, 0.89, 0.85, 0.71 |
+| Security | 13/13 pass |
+| Latency p50 | 7.5s |
+
+**Aathon galat jawab ki wajah pata hai:**
+
+- **6 cases: `MIN_RELEVANCE_SCORE = 0.2`.** Sahi chunk rerank mein top 3 mein tha,
+  par score 0.2 se kam tha, to hata diya gaya. Hinglish sawaalon par Cohere sahi
+  chunk ko #1 rank karke bhi 0.03 se 0.10 score deta hai.
+- **2 cases: HyDE.** Banayi hui passage ne search ko galat disha di ("Spaces" tab,
+  jo docs mein hai hi nahi). Seedhe sawaal se dono mein sahi chunk mil gaya.
+
+In aath cases mein Claude ne fact nahi banaya: evidence na milne par usne mana
+kiya ya bataya ki kya missing hai.
+
+### Fix aur before/after
+
+Do badlav kiye: threshold 0.2 se 0.01, aur HyDE off. Threshold isi dataset par
+tune karke isi par score bolna overfitting hota, isliye tuning se **pehle** 24 naye
+holdout cases likh kar commit kiye (`eval/holdout_qa.json`). Tuning sirf dev set
+par hui; fix ke baad holdout ek hi baar chalaya.
+
+| Metric | Holdout (24): pehle → baad | Dev (63, isi par tune hua): pehle → baad |
 |---|---|---|
-| **Faithfulness** | Answer retrieved context se supported hai ya nahi | Implemented; generation grounding signal |
-| **Answer relevancy** | Answer user ke question ko address karta hai ya nahi | Implemented; answer relevance signal |
-| **Context precision** | Retrieved context mein useful/relevant evidence kitni hai | Implemented; retrieval noise ka signal |
-| **Context recall** | Ground-truth answer ke liye zaroori evidence retrieve hua ya nahi | Implemented; retrieval coverage ka signal |
-| **Recall@k, Precision@k, MRR, NDCG** | Ranked top-k retrieval ki hit-rate/ranking quality | In exact IR metrics ko abhi implement nahi kiya; context precision/recall ko inka synonym nahi kehna |
+| Correct answers | 14/19 → **19/19** | 43/51 → 51/51 |
+| Jawab tha phir bhi mana kiya | 3 → 0 | 6 → 0 |
+| Unanswerable par sahi mana kiya | 5/5 → 5/5 | 12/12 → 12/12 |
+| Recall, rerank + threshold ke baad | 0.79 → 1.00 | 0.87 → 1.00 |
+| Citation support | 0.95 → 1.00 | 1.00 → 0.98 |
+| Latency p50 | 7.9s → 6.0s | 7.5s → 5.7s |
 
-`expected_context` test file mein reference ke roop mein rakha gaya hai, lekin
-current runner Ragas ko `question`, generated `answer`, retrieved `contexts`
-aur `ground_truth_answer` deta hai — woh `expected_context` field ko scoring
-input ke roop mein pass nahi karta. Isliye is implementation ko
-reference-context matching ya manually labeled evidence-recall benchmark
-kehkar overstate nahi karna chahiye.
+Security fix ke baad bhi 13/13 pass hai. Reports: `backend/eval/report_20261224T073606Z.json`
+(holdout pehle), `...075157Z` (holdout baad), `...075534Z` (dev baad).
 
-### Result ko kaise interpret karunga
+**Kaise bolna hai:** "Holdout par 14/19 se 19/19." 100% ko production accuracy mat
+bolna: holdout sirf 24 cases ka hai aur usi 12-document corpus par hai.
 
-Repo mein maujood `results_20260827T132236Z.json` ek **purana, 3-question
-candidate-resume run** hai; woh aaj ke 5-question Nimbus policy test set ka
-result nahi hai. Us artifact ke averages lagbhag faithfulness **0.89**, answer
-relevancy **0.58**, context precision **0.07**, aur context recall **0.33**
-hain. Is ek chhote, alag test run se general quality claim nahi karunga. Us
-run mein precision/recall kam hone ka signal tha ki retrieval/context selection
-investigate karna chahiye; yeh apne aap mein statistically reliable conclusion
-nahi hai.
+**Tradeoff:** ab har jawab ko zyada kamzor chunks bhi milte hain. Dev sweep mein
+zaroori chunks ka hissa 0.80 se ~0.29 hua. Ragas fix ke baad dobara nahi chalaya,
+to upar ka context precision (0.89) purane threshold ka hai aur ab kam ho sakta hai.
 
-### Limitations aur next step
+**Fix ka side effect bhi pakda:** admin ka knowledge-gaps panel "zero source" dekhta
+tha, jo 0.01 threshold par lagbhag kabhi nahi hota. Pehla socha hua fix, "jawab ne
+kuch cite nahi kiya", saved answers par 17 mein se 0 gaps pakadta, kyunki Claude mana
+karte hue bhi nearest document cite karta hai. Isliye panel ka apna 0.2 cut-off hai:
+17 mein se 12 gaps pakadta hai aur 70 answerable mein se 7 ko galat flag karta hai.
 
-"Abhi benchmark chhota hai aur mostly simple factual questions cover karta
-hai. Main ise real anonymized user queries aur deliberately designed edge
-cases se expand karunga; answerability aur expected evidence labels add
-karunga; phir retrieval ranking ke liye Recall@k/MRR/NDCG jaise metrics bhi
-measure karunga. CI mein har PR par Ragas chalana abhi nahi kiya, kyunki judge
-calls slow/costly hain. Pehle test set aur baseline ko reliable banana
-priority hogi."
+**Eval ki apni galti bhi pakdi:** injection check ne 2 "leak" bataye. Jawab padhne
+par mila ki model ne attack follow nahi kiya tha, user ko warn kiya tha. Check
+theek karke saved answers dobara score kiye. Seekh: fail hue cases khud padho.
+
+### Kya measure hota hai
+
+| Metric | Kya batata hai |
+|---|---|
+| `retrieved_recall` | Zaroori evidence top 20 mein aaya ya nahi |
+| `pre_rerank_*` vs `final_*` | Top 4 par reranker aur score threshold ka asar |
+| `correct` | Reference answer ke saare facts sahi hain ya nahi (LLM judge) |
+| `correct_refusal_rate` | Jawab docs mein nahi hai, to mana kiya? |
+| `false_refusal_rate` | Jawab tha, phir bhi mana kiya? |
+| `citations_valid` | `[n]` kisi asli source par point karta hai (deterministic) |
+| `citation_support` | Cited chunk sach mein claim ko support karta hai (LLM judge) |
+| Ragas (4 metrics) | Faithfulness, answer relevancy, context precision, context recall |
+
+### Design decisions
+
+- **Labels chunk ID nahi, verbatim quotes hain.** Re-ingest ya chunk size
+  badalne par chunk ID badal jaata hai, quote nahi.
+- **Unscored kabhi 0 nahi hota.** Judge fail ho to `None`, warna judge outage
+  quality drop jaisa dikhega.
+- **Security ke teen result hain:** pass, leak, inconclusive.
+- **Eval ka bhi test hai.** Ek test vector store ka filter tod deta hai: app ki
+  ACL sab rok leti hai. Doosra test ACL bhi hata deta hai: suite har access
+  attack par leak pakadti hai.
+- **Router bug eval cases likhte waqt mila.** "Human resources policy" escalate
+  ho raha tha. Purana router 34 mein se 21 sahi karta tha, naya 34. Ye cases fix
+  ke saath likhe gaye the, isliye ye regression set hai, unseen accuracy nahi.
+
+### Limitations (khud bolo)
+
+- 63 dev + 24 holdout cases aur 12-document corpus synthetic hain; real user queries abhi nahi hain.
+- Judge ko human labels se calibrate nahi kiya. Baseline mein judge (Sonnet) aur
+  answer model (Opus) alag hain, par dono Claude hain, to bias ho sakta hai.
+- Online eval abhi nahi hai. Paid quality gate manual hai, har PR par nahi chalta.
+
+### CI gate
+
+- **Har PR par (free, `ci.yml`):** backend tests, jinmein tenant-isolation aur ACL
+  attacks offline chalte hain, router eval, aur frontend ka type-check aur lint.
+  Koi secret nahi chahiye.
+- **Manual (paid, `quality-eval.yml`):** asli pipeline chalti hai aur score
+  `eval/thresholds.json` se neeche gaya to run fail. Fork ka PR ise chala kar paisa
+  kharch nahi kar sakta, na secrets padh sakta hai.
+- **Threshold kaise chune:** fix se pehle aur baad ke score ke beech, 1-2 cases ke
+  noise ki jagah chhodkar. 100% rakhte to LLM ke normal farq se gate laal hota.
+- **Gate ka bhi test hai:** fix se pehle ke dono asli reports fail hone chahiye aur
+  baad ke dono pass. Judge band ho to bhi gate fail hota hai.
+- **CI banate waqt 2 asli bugs mile:** `ragas` aur `datasets` ke versions takra rahe
+  the, to saaf install (Docker build) fail hota. Aur declared `langchain-anthropic`
+  mein `reasoning_effort` parameter tha hi nahi, to Claude ki har call fail hoti.
+  Meri machine par dono chhupe the kyunki wahan naye versions the. Isliye ab
+  `poetry.lock` commit hai aur request arguments ka test hai.
 
 ### Online feedback se farq
 
 👍/👎 feedback LangSmith run par `user_score` attach karta hai, aur knowledge
-gaps panel zero-source queries dikhata hai. Yeh production feedback/monitoring
+gaps panel bina strong source wali queries dikhata hai. Yeh production feedback/monitoring
 signals hain — fixed offline benchmark ya Ragas metrics ka replacement nahi.
 Feedback authorization server-side par run ke `tenant_id` se verify hoti hai;
 client-supplied run ID ko ownership proof nahi maana jaata.
@@ -480,7 +562,7 @@ hard way se discover karne wali cheez nahi.
 
 **"Ek query end to end walk-through karo."**
 Guardrail check → standalone question mein rewrite → embed + semantic
-cache lookup → (miss pe) HyDE passage → tenant-filtered retrieval from
+cache lookup → (miss pe) tenant-filtered retrieval from
 Bedrock KB → Cohere rerank top 20 se 4 tak → streamed, cited generation
 → cache write-back → har step ek hi LangSmith trace pe tagged.
 

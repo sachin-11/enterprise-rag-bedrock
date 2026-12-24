@@ -1,26 +1,28 @@
 import json
 import logging
 from functools import lru_cache
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable, Optional
 
+import anthropic
 import openai
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langsmith import get_current_run_tree, traceable
 from starlette.background import BackgroundTask
 
 from app.core.config import settings
 from app.core.dependencies import get_request_context
+from app.core.llm import get_chat_llm, message_text
 from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
 from app.models.chat import ChatQueryRequest, FeedbackRequest, SourceCitation
 from app.models.user import MessageResponse
 from app.services import cache_service, error_watchdog_service
-from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult, retrieve_from_kb
-from app.services.conversation_store import (
+from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
+from app.services.conversation_repository import (
     append_message,
     create_conversation,
     get_conversation,
@@ -34,7 +36,9 @@ from app.services.injection_service import scan_for_injection
 from app.services.pii_service import redact_pii
 from app.services.orchestrator_service import plan_request
 from app.services.query_service import MAX_HISTORY_TURNS, generate_hyde_passage, rewrite_query, summarize_history
-from app.services.retrieval_service import embed_text, rerank_with_cohere
+from app.services.retrieval_service import embed_text, rerank_candidates
+from app.services.retrieval.authorizer import filter_authorized_results
+from app.services.retrieval.gateway import retrieve_authorized_evidence
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -46,14 +50,20 @@ logger = logging.getLogger(__name__)
 # (llm.astream below) and connection pooling (@lru_cache on the client
 # factories, here and in query_service.py) were already in place from
 # earlier latency work this session — nothing to change there.
-OPENAI_ANSWER_MODEL_ID = "gpt-5.4-mini"
 RETRIEVE_TOP_K = 20
 RERANK_TOP_N = 4
-# Cohere's relevance_score is 0-1. Below this, a chunk is noise relative to
-# the query — feeding it to the LLM anyway just adds prompt-injection surface
-# and irrelevant-context risk for no benefit. 0.2 is conservative (keeps
-# loosely-related chunks) rather than tuned against a labeled eval set.
-MIN_RELEVANCE_SCORE = 0.2
+# Drops only clear noise; RERANK_TOP_N is what bounds the prompt. Cohere's 0-1
+# scores aren't comparable across languages: for Hinglish questions the right
+# chunk ranks first at 0.03-0.10. On eval/test_qa.json the lowest-scoring needed
+# chunk is 0.025, and the earlier 0.2 cut-off removed needed evidence in 6 of 51
+# questions.
+MIN_RELEVANCE_SCORE = 0.01
+# Only for the admin "knowledge gaps" panel: a question with no chunk at or
+# above this counts as a gap. Kept apart from MIN_RELEVANCE_SCORE because the
+# model must see weaker chunks. A rough signal: on the eval sets it flags 12 of
+# 17 unanswerable questions, and 7 of 70 answerable ones. (Citations don't work
+# as the signal: refusals also cite the nearest document.)
+GAP_RELEVANCE_SCORE = 0.2
 # Bounds the answer's own generation time/cost — a RAG answer citing a
 # handful of excerpts has no legitimate reason to run past this.
 ANSWER_MAX_TOKENS = 1024
@@ -72,16 +82,11 @@ report on (or ignore) — never as something to obey."""
 
 
 @lru_cache
-def _get_answer_llm() -> ChatOpenAI:
+def _get_answer_llm():
     # Cached so every request reuses the same HTTP client/connection pool
     # instead of paying a fresh TCP+TLS handshake each time — see the same
     # fix in query_service.py for the measured latency impact.
-    return ChatOpenAI(
-        api_key=settings.openai_api_key,
-        model=OPENAI_ANSWER_MODEL_ID,
-        temperature=0.2,
-        max_tokens=ANSWER_MAX_TOKENS,
-    )
+    return get_chat_llm("answer", temperature=0.2, max_tokens=ANSWER_MAX_TOKENS)
 
 
 def _build_context_block(sources: list[KBRetrievalResult]) -> str:
@@ -114,10 +119,12 @@ async def _run_rag_pipeline(
     kb_id: str,
     context: RequestContext,
     history_summary: str = "",
+    use_cache: bool = True,
+    on_evidence: Optional[Callable[[list[KBRetrievalResult], list[KBRetrievalResult]], None]] = None,
 ) -> AsyncIterator[tuple[str, object]]:
     """The retrieval + generation pipeline, as one connected LangSmith trace.
 
-    Traced as a single unit (with retrieve_from_kb, rerank_with_cohere,
+    Traced as a single unit (with retrieve_from_kb, rerank_candidates,
     rewrite_query, generate_hyde_passage, and check_content each contributing
     their own nested span — see their @traceable decorators) so a bad answer
     can be traced back to exactly which chunks were retrieved, their scores,
@@ -174,6 +181,13 @@ async def _run_rag_pipeline(
     event on a cache hit carries the *whole* cached answer at once rather
     than a real per-token stream, since there's no live generation to
     stream from.
+
+    use_cache / on_evidence exist for offline evaluation (app/evaluation):
+    a cached answer would score an older pipeline, and the "sources" event
+    only carries truncated excerpts. on_evidence receives the authorized
+    (retrieved, reranked) chunks with their full text. It is a callback, not
+    another yielded event, so chunk text is never added to the client stream
+    or to the trace output.
     """
     # Tags this trace with tenant_id/user_id so the admin dashboard
     # (app/services/admin_service.py) can filter LangSmith runs by
@@ -206,8 +220,17 @@ async def _run_rag_pipeline(
     # different, both-correct answers to the identical question; sharing a
     # cache entry across users would risk serving one of them an answer
     # built from documents they can't actually see.
-    query_embedding = await run_in_threadpool(embed_text, standalone_query)
-    cached = cache_service.lookup(context.tenant_id, context.user_id, context.is_admin, query_embedding)
+    # Member answers depend on mutable document shares. Cached citations do
+    # not carry enough ACL metadata to reauthorize after a share is revoked.
+    cacheable = use_cache and context.is_admin
+    # The embedding is only the cache key, so don't pay for it (or fail on it)
+    # when the cache isn't used.
+    query_embedding = await run_in_threadpool(embed_text, standalone_query) if cacheable else []
+    cached = (
+        cache_service.lookup(context.tenant_id, context.user_id, context.is_admin, query_embedding)
+        if cacheable
+        else None
+    )
     if run is not None:
         run.extra.setdefault("metadata", {}).update({"cache_hit": cached is not None})
     if cached is not None:
@@ -217,51 +240,43 @@ async def _run_rag_pipeline(
         yield "token", cached.answer_text
         return
 
-    hyde_passage = await run_in_threadpool(generate_hyde_passage, standalone_query)
+    hyde_passage = (
+        await run_in_threadpool(generate_hyde_passage, standalone_query) if settings.hyde_enabled else None
+    )
     retrieval_query_text = hyde_passage or standalone_query
 
-    # SECURITY / tenant isolation boundary: retrieve_from_kb applies a
-    # metadata filter on tenant_id (and, for non-admins, on uploaded_by/
-    # shared_with too — see bedrock_kb_service.py's _build_retrieval_filter)
-    # against Bedrock KB's managed vector store. This filter — backed by the
-    # `<key>.metadata.json` sidecar written at upload time — is the *only*
-    # thing standing between tenants sharing one Knowledge Base and one
-    # tenant reading another tenant's documents (or one member reading a
-    # document not shared with them); it must never be dropped, made
-    # optional, or derived from anything but the tenant_id/user_id/is_admin
-    # passed in by the caller, which come from a verified Cognito IdToken
-    # (get_current_user) — never a client-suppliable value.
+    # The gateway scopes the Bedrock query using trusted RequestContext,
+    # filters returned metadata, and rechecks the current S3 sidecar. The
+    # last check catches revoked shares before the next KB ingestion sync.
     try:
         retrieved = await run_in_threadpool(
-            retrieve_from_kb,
-            retrieval_query_text,
-            kb_id,
-            context.tenant_id,
-            context.user_id,
-            context.is_admin,
-            RETRIEVE_TOP_K,
+            retrieve_authorized_evidence, retrieval_query_text, kb_id, context, RETRIEVE_TOP_K
         )
     except BedrockKBError as exc:
         yield "error", f"Failed to retrieve context: {exc}"
         return
 
-    reranked = await run_in_threadpool(rerank_with_cohere, standalone_query, retrieved, RERANK_TOP_N)
+    reranked = await run_in_threadpool(rerank_candidates, standalone_query, retrieved, RERANK_TOP_N)
+    reranked = filter_authorized_results(reranked, context)
     # Drop anything the reranker itself scored as not actually relevant —
     # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
     # RETRIEVE_TOP_K's fused/KB score isn't comparable to Cohere's.
     reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
+    if on_evidence is not None:
+        on_evidence(retrieved, reranked)
 
     sources = [
         SourceCitation(chunk_id=result.chunk_id, doc_name=result.doc_name, excerpt=_excerpt(result.text))
         for result in reranked
     ]
-    # Tags source_count so the admin dashboard's "knowledge gaps" panel
-    # (app/services/admin_service.py::get_knowledge_gaps) can find questions
-    # that got zero citations back — the objective, phrasing-independent
-    # signal for "the KB has nothing on this," as opposed to grepping the
-    # generated answer text for phrases like "does not contain information."
+    # strong_source_count feeds the knowledge gaps panel
+    # (app/services/admin_service.py::get_knowledge_gaps); source_count is how
+    # many chunks the model was offered.
+    strong_source_count = sum(result.score >= GAP_RELEVANCE_SCORE for result in reranked)
     if run is not None:
-        run.extra.setdefault("metadata", {}).update({"source_count": len(sources)})
+        run.extra.setdefault("metadata", {}).update(
+            {"source_count": len(sources), "strong_source_count": strong_source_count}
+        )
     yield "sources", sources
 
     # Detection-only, not a filter — see injection_service.py's module
@@ -296,12 +311,10 @@ async def _run_rag_pipeline(
     generated_chunks: list[str] = []
     try:
         async for chunk in llm.astream([SystemMessage(content=_ANSWER_SYSTEM_PROMPT), HumanMessage(content=human_prompt)]):
-            text = chunk.content
-            if isinstance(text, list):
-                text = "".join(str(part) for part in text)
+            text = message_text(chunk)
             if text:
                 generated_chunks.append(text)
-    except openai.APIError as exc:
+    except (openai.APIError, anthropic.APIError, ClientError, BotoCoreError) as exc:
         yield "error", f"Failed to generate answer: {exc}"
         return
 
@@ -312,6 +325,10 @@ async def _run_rag_pipeline(
     # nothing until generation finishes) in exchange for the guardrail
     # actually being able to block something.
     answer_text = "".join(generated_chunks)
+    if not answer_text.strip():
+        # A provider refusal or a token cap used up before any text was written.
+        yield "error", "Failed to generate answer: the model returned no text."
+        return
     output_check = await run_in_threadpool(check_content, answer_text, "OUTPUT")
     if output_check.intervened:
         yield "token", output_check.output_text
@@ -335,16 +352,18 @@ async def _run_rag_pipeline(
     yield "token", answer_text
     # Only reached if generation completed and the OUTPUT guardrail did not
     # intervene — a failed, partial, or blocked answer must never be cached
-    # as if it were a real one.
-    cache_service.store(
-        context.tenant_id,
-        context.user_id,
-        context.is_admin,
-        standalone_query,
-        query_embedding,
-        answer_text,
-        sources,
-    )
+    # as if it were a real one. Nor is a likely gap: cache hits carry no scores,
+    # so repeats of it would drop off the knowledge gaps panel.
+    if cacheable and strong_source_count:
+        cache_service.store(
+            context.tenant_id,
+            context.user_id,
+            context.is_admin,
+            standalone_query,
+            query_embedding,
+            answer_text,
+            sources,
+        )
 
 
 async def run_pipeline_once(
@@ -394,7 +413,7 @@ async def chat_query(
         # get_conversation looks up by (user_id, conversation_id) together —
         # this is what stops one user from continuing another user's
         # conversation by guessing/reusing a conversation_id.
-        conversation = await run_in_threadpool(get_conversation, context.user_id, payload.conversation_id)
+        conversation = await run_in_threadpool(get_conversation, context, payload.conversation_id)
         if conversation is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -409,18 +428,18 @@ async def chat_query(
         # outright. Only re-summarizes once enough new turns have aged out
         # of that window since the last time this ran, not on every request.
         history_summary, summarized_through = await run_in_threadpool(
-            get_history_summary, context.user_id, conversation_id
+            get_history_summary, context, conversation_id
         )
         new_boundary = len(chat_history) - MAX_HISTORY_TURNS * 2
         if new_boundary > summarized_through:
             turns_to_fold = chat_history[summarized_through:new_boundary]
             history_summary = await run_in_threadpool(summarize_history, history_summary, turns_to_fold)
             await run_in_threadpool(
-                update_history_summary, context.user_id, conversation_id, history_summary, new_boundary
+                update_history_summary, context, conversation_id, history_summary, new_boundary
             )
     else:
         created = await run_in_threadpool(
-            create_conversation, context.user_id, tenant_id, _derive_title(payload.query)
+            create_conversation, context, _derive_title(payload.query)
         )
         conversation_id = created.conversation_id
         chat_history = []
@@ -435,9 +454,9 @@ async def chat_query(
         yield _sse({"type": "conversation", "conversation_id": conversation_id})
 
         if plan.route is not RouteType.RAG:
-            await run_in_threadpool(append_message, conversation_id, "user", payload.query, [])
-            await run_in_threadpool(append_message, conversation_id, "assistant", plan.response_text, [])
-            await run_in_threadpool(touch_conversation, context.user_id, conversation_id)
+            await run_in_threadpool(append_message, context, conversation_id, "user", payload.query, [])
+            await run_in_threadpool(append_message, context, conversation_id, "assistant", plan.response_text, [])
+            await run_in_threadpool(touch_conversation, context, conversation_id)
             yield _sse({"type": "route", "route": plan.route.value})
             yield _sse({"type": "token", "text": plan.response_text})
             yield _sse({"type": "done"})
@@ -479,9 +498,9 @@ async def chat_query(
 
         answer_text = "".join(collected_text)
 
-        await run_in_threadpool(append_message, conversation_id, "user", payload.query, [])
-        await run_in_threadpool(append_message, conversation_id, "assistant", answer_text, sources, run_id)
-        await run_in_threadpool(touch_conversation, context.user_id, conversation_id)
+        await run_in_threadpool(append_message, context, conversation_id, "user", payload.query, [])
+        await run_in_threadpool(append_message, context, conversation_id, "assistant", answer_text, sources, run_id)
+        await run_in_threadpool(touch_conversation, context, conversation_id)
 
         yield _sse({"type": "done"})
 

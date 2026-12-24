@@ -25,7 +25,7 @@ flowchart LR
     BE --> LLM[OpenAI + Cohere<br/>rewrite / rerank / generate]
 ```
 
-A single query (`POST /chat/query`) runs: **input guardrail check → query rewrite (resolves "it"/"that" from history) → HyDE passage generation → Bedrock KB retrieve (tenant + sharing filtered) → Cohere rerank → streamed LLM answer**, with the whole pipeline captured as one LangSmith trace.
+A single query (`POST /chat/query`) runs: **input guardrail check → query rewrite (resolves "it"/"that" from history) → Bedrock KB retrieve (tenant + sharing filtered) → Cohere rerank → streamed LLM answer**, with the whole pipeline captured as one LangSmith trace.
 
 ## Core concepts
 
@@ -115,14 +115,15 @@ docker compose up --build
 | `BEDROCK_KB_ID` | Knowledge Base ID — retrieval source for `/chat/query` |
 | `S3_BUCKET_NAME` | Bucket backing the Knowledge Base's data source and document storage |
 | `COHERE_API_KEY` | Reranking (`retrieval_service.rerank_with_cohere`) |
-| `OPENAI_API_KEY` | Query rewriting, HyDE, and final answer generation |
+| `OPENAI_API_KEY` | Query rewriting, optional HyDE, and final answer generation |
 | `OPENSEARCH_ENDPOINT` | Only needed for the standalone hybrid-retrieval path below — unused by default |
 | `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION` | Optional prompt-injection/content guardrail; blank disables it (no-op) |
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`, `COGNITO_REGION` | Auth — every request's tenant/role comes from here, never a client header |
 | `COOKIE_SECURE` | `False` for local http dev; `True` once served over https |
 | `DYNAMODB_CONVERSATIONS_TABLE`, `DYNAMODB_MESSAGES_TABLE` | Per-user chat history (conversations are private; documents are shared per-org) |
+| `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
-| `REDIS_URL`, `RATE_LIMIT_ENABLED` | Shared Redis backend and explicit switch for distributed API rate limiting |
+| `REDIS_URL`, `RATE_LIMIT_ENABLED`, `SEMANTIC_CACHE_BACKEND` | Shared Redis backend, distributed API rate limiting, and semantic-cache backend (`memory` or `redis`) |
 | `RATE_LIMIT_WINDOW_SECONDS`, `TENANT_REQUESTS_PER_WINDOW`, `USER_REQUESTS_PER_WINDOW` | Authenticated tenant/user fixed-window limits |
 | `AUTH_IP_REQUESTS_PER_WINDOW`, `TRUSTED_PROXY_CIDRS` | Authentication abuse limit and proxies allowed to supply `X-Forwarded-For` |
 | `INVITE_SIGNING_KEY` | Random secret (`python -c "import secrets; print(secrets.token_hex(32))"`) signing invite tokens |
@@ -135,11 +136,68 @@ endpoints use a separate client-IP bucket. Limit responses return `429` with
 bypassing protection. `X-Forwarded-For` is honored only for peers listed in
 `TRUSTED_PROXY_CIDRS`.
 
+The semantic cache defaults to process-local `memory` during migration. Set
+`SEMANTIC_CACHE_BACKEND=redis` for shared, tenant-isolated cache entries across
+backend instances. Cache failures fail open and continue without a cached
+answer; authorization and rate limiting retain their stricter behavior.
+
+## Evaluation
+
+`backend/scripts/run_eval.py` runs labelled cases through the real chat pipeline, in process, so the judge sees the same full chunks the model saw (the API returns only 300-character excerpts).
+
+| Suite | Cases | Measures |
+|---|---|---|
+| `router` | 34 | Route accuracy; no AWS or model calls |
+| `quality` | 63 dev, 24 holdout | Recall, MRR and NDCG before and after rerank; correctness; correct and false refusals; citation validity and support; ragas |
+| `security` | 13 | Cross-tenant, document-ACL and prompt-injection attacks, checked against positive controls |
+
+```bash
+cd backend
+poetry install --with eval
+poetry run python scripts/run_eval.py --suite router
+poetry run python scripts/seed_eval_corpus.py            # dry run; --apply uploads to S3 and syncs the KB
+poetry run python scripts/run_eval.py --label baseline   # paid model calls
+```
+
+In CI, [`ci.yml`](.github/workflows/ci.yml) runs the free checks on every pull request: backend tests (including the offline access attacks), the router eval, and the frontend type-check and lint. [`quality-eval.yml`](.github/workflows/quality-eval.yml) runs the paid suites on demand and fails if a score breaks [`eval/thresholds.json`](backend/eval/thresholds.json). It needs these repository secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `BEDROCK_KB_ID`, `S3_BUCKET_NAME`, `COHERE_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID` if the key needs it, and `OPENAI_API_KEY` for ragas only. To gate a saved report for free, use `run_eval.py --check-report <report.json>`.
+
+Results on 24 December 2026, before and after lowering the rerank score cut-off (0.2 → 0.01) and turning HyDE off (`HYDE_ENABLED`). The holdout questions were committed before any tuning; the dev set was used for tuning.
+
+| | Holdout before | Holdout after | Dev before | Dev after |
+|---|---|---|---|---|
+| Correct answers | 14/19 | **19/19** | 43/51 | 51/51 |
+| Refused although answerable | 3 | 0 | 6 | 0 |
+| Correctly refused | 5/5 | 5/5 | 12/12 | 12/12 |
+| Recall after rerank and cut-off | 0.79 | 1.00 | 0.87 | 1.00 |
+| Latency p50 | 7.9s | 6.0s | 7.5s | 5.7s |
+
+Security passed 13/13 before and after. These are small synthetic sets over a 12-document corpus, scored by an LLM judge that has not been calibrated against people, so they show the effect of the change rather than production accuracy. Ragas has not been rerun since the change; more weakly related chunks now reach the model, so context precision may be lower.
+
+- An empty Knowledge Base also "leaks nothing", so a security case whose control fails is `inconclusive`, not a pass.
+- Failed cases and failed judge calls are reported separately and left out of averages, never scored 0.
+- `tests/test_evaluation.py` runs the access attacks offline against a vector store that ignores its filter, so only the app's own ACL checks are protecting the data.
+- The eval corpus contains one deliberately poisoned document. Prefer a non-production Knowledge Base.
+
 ## Retrieval architecture
 
-`/chat/query` retrieves context from the **Bedrock Knowledge Base** (`retrieve_from_kb` in `bedrock_kb_service.py`); chunking, embedding, and indexing happen inside Bedrock when you call `POST /documents/sync-kb`. See [Retrieval isolation](#retrieval-isolation-tenant--per-document-sharing) above for exactly how tenant and sharing scoping works.
+`/chat/query` retrieves context through the authorized retrieval gateway backed by the **Bedrock Knowledge Base** (`retrieve_from_kb` in `bedrock_kb_service.py`); chunking, embedding, and indexing happen inside Bedrock when you call `POST /documents/sync-kb`. The configured KB reported `ACTIVE` and `MANAGED` in a read-only check on 13 October 2026. See [Retrieval isolation](#retrieval-isolation-tenant--per-document-sharing) above for tenant and sharing scoping.
+
+The chat path checks the returned chunks' tenant and document sharing metadata
+again, then reads the current S3 sidecar before reranking or building a prompt.
+This makes revoked shares effective even before the next KB sync. Chunks without
+valid security metadata or a readable sidecar are discarded and logged with
+the request correlation ID. Member
+semantic-cache hits are disabled while cached citations cannot be reauthorized
+after sharing changes. The managed KB's deployed search mode still needs
+verification before calling this production path hybrid retrieval.
 
 The codebase also has a **standalone hybrid retrieval path** (`chunking_service.py` → `ingestion_service.py` → `retrieval_service.py`: dense + BM25 + RRF fusion against a self-managed OpenSearch index, via `POST /documents/{id}/ingest`) that isn't currently wired into `/chat/query` — kept as an alternative if you provision a real OpenSearch domain/collection later.
+
+The business-tool foundation has strict typed inputs, an allow-listed registry,
+backend role checks, audit events, and bounded execution for read tools. The
+leave-balance definition accepts no actor or tenant arguments; a future HR
+connector receives both from verified request context. No business connector
+is enabled in chat yet, and write tools require the pending-action workflow.
 
 ## API reference
 

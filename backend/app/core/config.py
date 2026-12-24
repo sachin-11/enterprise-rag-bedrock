@@ -15,8 +15,47 @@ class Settings(BaseModel):
     opensearch_endpoint: str = os.getenv("OPENSEARCH_ENDPOINT", "")
     cohere_api_key: str = os.getenv("COHERE_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    # "openai" (default, existing behavior), "bedrock" (Converse API) or
+    # "anthropic" (Claude API directly).
+    llm_provider: str = os.getenv("LLM_PROVIDER", "openai").lower()
+    # Inference profile IDs (e.g. "us.anthropic.claude-sonnet-...") or model
+    # IDs enabled in the account's Bedrock model access.
+    bedrock_fast_model_id: str = os.getenv("BEDROCK_FAST_MODEL_ID", "")
+    bedrock_answer_model_id: str = os.getenv("BEDROCK_ANSWER_MODEL_ID", "")
+    anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
+    # Required when the key isn't scoped to one workspace; the API rejects the
+    # request without it.
+    anthropic_workspace_id: str = os.getenv("ANTHROPIC_WORKSPACE_ID", "")
+    anthropic_fast_model_id: str = os.getenv("ANTHROPIC_FAST_MODEL_ID", "claude-haiku-5-5")
+    anthropic_answer_model_id: str = os.getenv("ANTHROPIC_ANSWER_MODEL_ID", "claude-opus-5-6")
+    # Differs from the answer model on purpose: a model grading its own answers
+    # tends to favor them.
+    anthropic_judge_model_id: str = os.getenv("ANTHROPIC_JUDGE_MODEL_ID", "claude-sonnet-5-6")
+    # "openai" (default, existing behavior) or "bedrock" (Titan Text Embeddings
+    # v2). Switching changes the vector dimension, so it also switches to a
+    # different OpenSearch index — documents must be re-ingested into it.
+    embedding_provider: str = os.getenv("EMBEDDING_PROVIDER", "openai").lower()
+    bedrock_embedding_model_id: str = os.getenv("BEDROCK_EMBEDDING_MODEL_ID", "amazon.titan-embed-text-v2:0")
+    # Titan v2 supports 256, 512 or 1024.
+    bedrock_embedding_dimension: int = int(os.getenv("BEDROCK_EMBEDDING_DIMENSION", "1024"))
+    # "cohere" (default, existing behavior) or "bedrock" (Bedrock Rerank API).
+    rerank_provider: str = os.getenv("RERANK_PROVIDER", "cohere").lower()
+    # Bedrock Rerank is only offered in some regions, which may differ from
+    # AWS_REGION — so it gets its own region and model.
+    bedrock_rerank_region: str = os.getenv("BEDROCK_RERANK_REGION", "us-west-2")
+    bedrock_rerank_model_id: str = os.getenv("BEDROCK_RERANK_MODEL_ID", "amazon.rerank-v1:0")
+    # HyDE searches with an LLM-written guess at the answer instead of the
+    # question. Off by default: on the eval set it lowered recall (0.96 vs 1.00)
+    # and costs an extra LLM call per question.
+    hyde_enabled: bool = os.getenv("HYDE_ENABLED", "false").lower() == "true"
     bedrock_guardrail_id: str = os.getenv("BEDROCK_GUARDRAIL_ID", "")
     bedrock_guardrail_version: str = os.getenv("BEDROCK_GUARDRAIL_VERSION", "DRAFT")
+    # "open" (default): an AWS error while screening lets the text through.
+    # "closed": an AWS error blocks it — safer for regulated deployments, at
+    # the cost of chat going down when Bedrock Guardrails is unreachable.
+    guardrail_fail_mode: str = os.getenv("GUARDRAIL_FAIL_MODE", "open").lower()
+    # When true the app refuses to start without BEDROCK_GUARDRAIL_ID.
+    guardrail_required: bool = os.getenv("GUARDRAIL_REQUIRED", "false").lower() == "true"
     cognito_user_pool_id: str = os.getenv("COGNITO_USER_POOL_ID", "")
     cognito_app_client_id: str = os.getenv("COGNITO_APP_CLIENT_ID", "")
     cognito_app_client_secret: str = os.getenv("COGNITO_APP_CLIENT_SECRET", "")
@@ -64,6 +103,11 @@ class Settings(BaseModel):
     slack_signing_secret: str = os.getenv("SLACK_SIGNING_SECRET", "")
     teams_app_id: str = os.getenv("TEAMS_APP_ID", "")
     channel_identity_mappings_json: str = os.getenv("CHANNEL_IDENTITY_MAPPINGS_JSON", "{}")
+    database_url: str = os.getenv(
+        "DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/enterprise_rag"
+    )
+    conversation_store_backend: str = os.getenv("CONVERSATION_STORE_BACKEND", "dynamodb").lower()
+    semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 
 settings = Settings()

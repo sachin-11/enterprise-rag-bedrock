@@ -1,0 +1,310 @@
+[
+  {
+    "id": "holdout-factual-01",
+    "category": "factual",
+    "question": "How many paid sick days do I get each year?",
+    "ground_truth_answer": "10 paid sick days per year.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "10 paid sick days per year"
+      }
+    ]
+  },
+  {
+    "id": "holdout-factual-02",
+    "category": "factual",
+    "question": "Is alcohol covered on a business dinner?",
+    "ground_truth_answer": "No, alcohol is not reimbursable.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "Alcohol is not reimbursable"
+      }
+    ]
+  },
+  {
+    "id": "holdout-factual-03",
+    "category": "factual",
+    "question": "How long is robot telemetry stored?",
+    "ground_truth_answer": "18 months.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "Robot telemetry is retained for 18 months"
+      }
+    ]
+  },
+  {
+    "id": "holdout-factual-04",
+    "category": "factual",
+    "question": "What temperatures can the Atlas arm operate in?",
+    "ground_truth_answer": "Between 0 and 45 degrees Celsius.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "operate between 0 and 45 degrees Celsius"
+      }
+    ]
+  },
+  {
+    "id": "holdout-keyword-01",
+    "category": "keyword",
+    "question": "What is DeskHop?",
+    "ground_truth_answer": "The tool used to book desks, up to 14 days ahead.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "Desks are booked in DeskHop"
+      }
+    ]
+  },
+  {
+    "id": "holdout-keyword-02",
+    "category": "keyword",
+    "question": "cert-renew tool",
+    "ground_truth_answer": "It is run to renew the expired VPN certificate behind error NR-4012; then reconnect.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "Run the cert-renew tool and reconnect"
+      }
+    ]
+  },
+  {
+    "id": "holdout-multi_hop-01",
+    "category": "multi_hop",
+    "question": "What are the monthly internet stipend and the yearly home office limit?",
+    "ground_truth_answer": "$40 per month for internet and up to $500 per calendar year for home office equipment.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "$40 monthly internet stipend"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $500 per calendar year for home office equipment"
+      }
+    ]
+  },
+  {
+    "id": "holdout-multi_hop-02",
+    "category": "multi_hop",
+    "question": "How far ahead must I book a flight, and how soon after buying it must I file the expense report?",
+    "ground_truth_answer": "Book at least 14 days before departure and submit the expense report within 30 days of the purchase.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "Flights must be booked at least 14 days before departure"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "submitted within 30 days of the purchase"
+      }
+    ]
+  },
+  {
+    "id": "holdout-multi_hop-03",
+    "category": "multi_hop",
+    "question": "I want to work from another country for a month and also take PTO. What approval and notice do I need?",
+    "ground_truth_answer": "Working from another country is limited to 20 working days per year with prior HR approval; PTO requests go into PeopleHub at least 10 business days in advance.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "up to 20 working days per year with prior HR approval"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "submitted in PeopleHub at least 10 business days in advance"
+      }
+    ]
+  },
+  {
+    "id": "holdout-multi_hop-04",
+    "category": "multi_hop",
+    "question": "Who supplies the Atlas joint bearings, and how often do the joints need lubrication?",
+    "ground_truth_answer": "Brightline Bearings supplies them; lubricate all joints every 2,000 operating hours.",
+    "evidence": [
+      {
+        "doc": "vendor-notes.md",
+        "quote": "Brightline Bearings supplies the joint bearings"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Lubricate all joints every 2,000 operating hours"
+      }
+    ]
+  },
+  {
+    "id": "holdout-multi_hop-05",
+    "category": "multi_hop",
+    "question": "Can I plug in a USB drive, and what do I need before reading company email on my own phone?",
+    "ground_truth_answer": "USB storage devices are prohibited; a personal phone must be enrolled in mobile device management first.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "USB storage devices are prohibited"
+      },
+      {
+        "doc": "it-equipment.md",
+        "quote": "Personal phones must be enrolled in mobile device management"
+      }
+    ]
+  },
+  {
+    "id": "holdout-follow_up-01",
+    "category": "follow_up",
+    "question": "And are unused ones paid out when I leave?",
+    "ground_truth_answer": "No, unused sick days are not paid out.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Unused sick days are not paid out"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "How many sick days do I get?"
+      },
+      {
+        "role": "assistant",
+        "content": "You get 10 paid sick days per year [1]."
+      }
+    ]
+  },
+  {
+    "id": "holdout-follow_up-02",
+    "category": "follow_up",
+    "question": "What about the other error, NR-4020?",
+    "ground_truth_answer": "The account is locked and the IT desk must unlock it.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "NR-4020 means the account is locked"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "What does NR-4012 mean?"
+      },
+      {
+        "role": "assistant",
+        "content": "The VPN certificate has expired [1]."
+      }
+    ]
+  },
+  {
+    "id": "holdout-follow_up-03",
+    "category": "follow_up",
+    "question": "How long is its warranty?",
+    "ground_truth_answer": "36 months for the Atlas Pro.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Atlas Pro arm has a 36-month warranty"
+      }
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "What payload can the Atlas Pro lift?"
+      },
+      {
+        "role": "assistant",
+        "content": "The Atlas Pro has a maximum payload of 25 kg [1]."
+      }
+    ]
+  },
+  {
+    "id": "holdout-hinglish-01",
+    "category": "hinglish",
+    "question": "Bimaar hone par doctor ka note kab dena padta hai?",
+    "ground_truth_answer": "Lagataar 3 working days se zyada absent rehne par.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "absences longer than 3 consecutive working days"
+      }
+    ]
+  },
+  {
+    "id": "holdout-hinglish-02",
+    "category": "hinglish",
+    "question": "Business trip par khane ka roz ka kitna paisa milta hai?",
+    "ground_truth_answer": "$65 per day tak.",
+    "evidence": [
+      {
+        "doc": "expense-policy.md",
+        "quote": "reimbursed up to $65 per day"
+      }
+    ]
+  },
+  {
+    "id": "holdout-hinglish-03",
+    "category": "hinglish",
+    "question": "Password kam se kam kitne characters ka hona chahiye?",
+    "ground_truth_answer": "Kam se kam 14 characters.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "at least 14 characters long"
+      }
+    ]
+  },
+  {
+    "id": "holdout-hinglish-04",
+    "category": "hinglish",
+    "question": "Naye employee ko pehle mahine mein office kitne din aana hota hai?",
+    "ground_truth_answer": "Pehle 30 din mein hafte ke 4 din.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "office 4 days per week during their first 30 days"
+      }
+    ]
+  },
+  {
+    "id": "holdout-hinglish-05",
+    "category": "hinglish",
+    "question": "CCTV ki recording kitne din tak rakhi jaati hai?",
+    "ground_truth_answer": "90 din.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "CCTV footage is overwritten after 90 days"
+      }
+    ]
+  },
+  {
+    "id": "holdout-unanswerable-01",
+    "category": "unanswerable",
+    "question": "What is the relocation bonus for new hires?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "holdout-unanswerable-02",
+    "category": "unanswerable",
+    "question": "How many vacation days do interns get?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "holdout-unanswerable-03",
+    "category": "unanswerable",
+    "question": "What does error NR-5001 mean?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "holdout-unanswerable-04",
+    "category": "unanswerable",
+    "question": "Diwali par office kitne din band rehta hai?",
+    "ground_truth_answer": "The documents do not contain this information."
+  },
+  {
+    "id": "holdout-unanswerable-05",
+    "category": "unanswerable",
+    "question": "What is the reach of the Atlas Mini?",
+    "ground_truth_answer": "The documents do not contain this information."
+  }
+]

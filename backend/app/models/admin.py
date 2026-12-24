@@ -92,23 +92,24 @@ class WatchdogStatsResponse(BaseModel):
 
 
 class EvalRunSummary(BaseModel):
+    # None means not scored, which is not the same as a score of 0.
     run_id: str
     ran_at: datetime
     question_count: int
-    avg_faithfulness: float
-    avg_answer_relevancy: float
-    avg_context_precision: float
-    avg_context_recall: float
+    avg_faithfulness: float | None
+    avg_answer_relevancy: float | None
+    avg_context_precision: float | None
+    avg_context_recall: float | None
 
 
 class EvalQuestionRow(BaseModel):
     question: str
     answer: str
     reference: str
-    faithfulness: float
-    answer_relevancy: float
-    context_precision: float
-    context_recall: float
+    faithfulness: float | None
+    answer_relevancy: float | None
+    context_precision: float | None
+    context_recall: float | None
 
 
 class FeedbackTrendPoint(BaseModel):

@@ -1,0 +1,138 @@
+[
+  {
+    "message": "hello",
+    "expected": "direct"
+  },
+  {
+    "message": "Namaste!",
+    "expected": "direct"
+  },
+  {
+    "message": "thank you",
+    "expected": "direct"
+  },
+  {
+    "message": "I need a human agent",
+    "expected": "escalate"
+  },
+  {
+    "message": "Can I speak to a human?",
+    "expected": "escalate"
+  },
+  {
+    "message": "Please connect me to a support person",
+    "expected": "escalate"
+  },
+  {
+    "message": "I want to talk to a real person",
+    "expected": "escalate"
+  },
+  {
+    "message": "Transfer me to an agent please",
+    "expected": "escalate"
+  },
+  {
+    "message": "Mujhe insaan se baat karni hai",
+    "expected": "escalate"
+  },
+  {
+    "message": "Create an IT ticket",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Please cancel my leave",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Can you raise a ticket for my broken monitor?",
+    "expected": "tool_write"
+  },
+  {
+    "message": "I want to book leave for Friday",
+    "expected": "tool_write"
+  },
+  {
+    "message": "My laptop is dead. Create a ticket please",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Meri leave cancel kar do",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Check my leave balance",
+    "expected": "tool_read"
+  },
+  {
+    "message": "What is my leave balance?",
+    "expected": "tool_read"
+  },
+  {
+    "message": "Show me my ticket status",
+    "expected": "tool_read"
+  },
+  {
+    "message": "How much leave balance do I have?",
+    "expected": "tool_read"
+  },
+  {
+    "message": "Mera leave balance kitna hai?",
+    "expected": "tool_read"
+  },
+  {
+    "message": "What is our refund policy?",
+    "expected": "rag"
+  },
+  {
+    "message": "What is the human resources policy on remote work?",
+    "expected": "rag"
+  },
+  {
+    "message": "What does the policy say about using an AI agent at work?",
+    "expected": "rag"
+  },
+  {
+    "message": "I need human resources contact details",
+    "expected": "rag"
+  },
+  {
+    "message": "I need the agent handbook",
+    "expected": "rag"
+  },
+  {
+    "message": "How do I submit a leave request?",
+    "expected": "rag"
+  },
+  {
+    "message": "Can I cancel approved leave?",
+    "expected": "rag"
+  },
+  {
+    "message": "Leave cancel kaise karu?",
+    "expected": "rag"
+  },
+  {
+    "message": "Who can approve a request to update a support case?",
+    "expected": "rag"
+  },
+  {
+    "message": "What is the maximum leave balance I can carry over?",
+    "expected": "rag"
+  },
+  {
+    "message": "What happens to my leave balance when I resign?",
+    "expected": "rag"
+  },
+  {
+    "message": "Any update on the parental leave policy?",
+    "expected": "rag"
+  },
+  {
+    "message": "How are ticket status changes audited?",
+    "expected": "rag"
+  },
+  {
+    "message": "Does a travel agent have to book flights?",
+    "expected": "rag"
+  }
+]

@@ -19,7 +19,7 @@ Legend: **Available** = usable implementation exists, **Partial** = foundation e
 | Multi-tenant isolation | Available | Tenant comes from verified token; Bedrock KB retrieval applies tenant metadata filter. |
 | Document ACL | Available | Admin/member filtering uses `uploaded_by` and `shared_with`; document sharing endpoints exist. |
 | Chat orchestration router | Partial | RAG pipeline exists, but there is no explicit direct-generation/RAG/business-tool intent router. |
-| Hybrid retrieval | Partial | Bedrock KB requests hybrid search when supported; standalone dense + BM25 + RRF code exists but is not the active chat path. |
+| Hybrid retrieval | Partial | The active KB is managed and its search mode has not been verified as HYBRID; standalone dense + BM25 + RRF code is not the active chat path. |
 | Reranking | Available | Cohere reranking and relevance threshold are in the active RAG pipeline. |
 | Business tool calling | Missing | Admin copilot has narrow internal actions, but end-user typed tools such as leave balance or IT tickets do not exist. |
 | Backend tool authorization | Missing | There is no shared tool registry/policy engine for operational tools. |
@@ -35,7 +35,7 @@ Legend: **Available** = usable implementation exists, **Partial** = foundation e
 | Prompt-injection protection | Partial | Retrieved chunks are scanned, but detection is logging-only and flagged content still reaches the model. |
 | Citation validation | Missing | The prompt asks for `[n]` citations and source objects are returned, but citation indices/claims are not validated before response. |
 | End-to-end tracing | Available | LangSmith root and child traces carry tenant/user metadata. |
-| Golden-dataset evaluation | Available | RAGAS script, test dataset and stored results exist; CI quality gates are not configured. |
+| Golden-dataset evaluation | Available | Router, quality and security suites with labelled datasets exist (`scripts/run_eval.py`), with dev and holdout results from 24 December 2026. Free checks are configured for pull requests; the paid quality gate is run manually. |
 | Human escalation | Partial | Error watchdog/admin notification exists; user-requested agent handoff and case lifecycle do not. |
 | Document versioning | Missing | Upload hash/dedup exists, but no logical document/version model, active-version switch or rollback. |
 | Per-tenant cost limits | Missing | Dashboard reporting exists, but hard/soft daily and monthly limits are not enforced. |
@@ -175,6 +175,8 @@ Depends on: Module 0.
 
 **Goal:** Provide transactional workflow state and distributed ephemeral state.
 
+**Status:** Phases 4A–4C implemented on the feature branch. Phase 4D now has a paginated, repeatable DynamoDB conversation backfill, read-only verification and a cutover runbook. Production data migration and cutover have not been run. DynamoDB and the in-memory semantic cache remain the defaults.
+
 Create:
 
 - `backend/app/db/session.py`, `backend/app/db/base.py`
@@ -207,6 +209,8 @@ Depends on: Module 0. Start early; later modules build on it.
 
 **Goal:** Make hybrid retrieval and document ACL behavior explicit and testable.
 
+**Status:** The active retrieval gateway uses the verified `MANAGED` Bedrock KB and a trusted `RequestContext`. It checks indexed tenant/document metadata and current S3 sidecars before reranking. Revoked shares and failed sidecar reads discard the chunk and emit an audit warning. Member semantic-cache hits are disabled until cached evidence can be reauthorized. HYBRID behavior is not verified; the separate OpenSearch path remains experimental.
+
 Create/change:
 
 - `backend/app/services/retrieval/authorizer.py`
@@ -234,6 +238,8 @@ Depends on: Modules 0 and 4.
 ### Module 6 — Typed business-tool platform
 
 **Goal:** Safely support operations such as leave balance and IT tickets.
+
+**Status:** Foundation implemented on the feature branch: strict argument/result models, allow-listed registry, deterministic role policy, audited read executor with bounded timeout/retries, and a self-only leave-balance tool definition. No HR connector is configured or exposed through chat yet. Write execution remains disabled until Module 7 confirmation and idempotency are built.
 
 Create:
 

@@ -1,0 +1,9 @@
+{
+  "retrieved_recall": {"min": 0.94},
+  "final_recall": {"min": 0.94},
+  "correct": {"min": 0.92},
+  "false_refusal_rate": {"max": 0.06},
+  "correct_refusal_rate": {"min": 0.9},
+  "citations_valid": {"min": 0.98},
+  "citation_support": {"min": 0.9}
+}

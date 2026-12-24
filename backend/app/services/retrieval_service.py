@@ -1,4 +1,4 @@
-"""Hybrid retrieval: dense + sparse OpenSearch search, RRF fusion, Cohere rerank.
+"""Hybrid retrieval: dense + sparse OpenSearch search, RRF fusion, Cohere or Bedrock rerank.
 
 Expects an OpenSearch index with at least these fields per document:
   - `embedding`  (knn_vector) — used by retrieve_dense
@@ -20,22 +20,29 @@ import cohere
 from langchain_openai import OpenAIEmbeddings
 from langsmith import traceable
 
-from app.core.aws_clients import get_opensearch_client
+from app.core.aws_clients import get_bedrock_rerank_client, get_opensearch_client
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_INDEX_NAME = "documents"
-EMBEDDING_FIELD = "embedding"
-TEXT_FIELD = "text"
-TENANT_ID_FIELD = "tenant_id"
-COHERE_RERANK_MODEL = "rerank-v3.5"
 
 # Single source of truth for the embedding model: retrieve_dense's knn query
 # and whatever writes `embedding` into the index (see ingestion_service.py)
 # must use the same model/dimension or vector search silently degrades.
 EMBEDDING_MODEL_ID = "text-embedding-3-small"
-EMBEDDING_DIMENSION = 1536
+OPENAI_EMBEDDING_DIMENSION = 1536
+
+if settings.embedding_provider == "bedrock":
+    EMBEDDING_DIMENSION = settings.bedrock_embedding_dimension
+    # Different dimension from the OpenAI index, so it must be a different
+    # index — a knn_vector mapping can't change dimension in place.
+    DEFAULT_INDEX_NAME = f"documents-titan-v2-{EMBEDDING_DIMENSION}"
+else:
+    EMBEDDING_DIMENSION = OPENAI_EMBEDDING_DIMENSION
+    DEFAULT_INDEX_NAME = "documents"
+EMBEDDING_FIELD = "embedding"
+TEXT_FIELD = "text"
+TENANT_ID_FIELD = "tenant_id"
+COHERE_RERANK_MODEL = "rerank-v3.5"
 
 
 @dataclass
@@ -52,7 +59,19 @@ def _get_cohere_client() -> cohere.Client:
 
 
 @lru_cache
-def _get_embeddings_client() -> OpenAIEmbeddings:
+def _get_embeddings_client():
+    if settings.embedding_provider == "bedrock":
+        from langchain_aws import BedrockEmbeddings
+
+        from app.core.aws_clients import get_bedrock_runtime_client
+
+        # normalize=True so cosine/inner-product behave the same as with the
+        # unit-length OpenAI vectors the cache threshold was measured on.
+        return BedrockEmbeddings(
+            client=get_bedrock_runtime_client(),
+            model_id=settings.bedrock_embedding_model_id,
+            model_kwargs={"dimensions": EMBEDDING_DIMENSION, "normalize": True},
+        )
     return OpenAIEmbeddings(api_key=settings.openai_api_key, model=EMBEDDING_MODEL_ID)
 
 
@@ -223,3 +242,57 @@ def rerank_with_cohere(
         return candidates[:top_n]
 
     return [replace(candidates[result.index], score=result.relevance_score) for result in response.results]
+
+
+@traceable(name="rerank_with_bedrock", run_type="tool")
+def rerank_with_bedrock(
+    query: str,
+    candidates: list[RerankCandidate],
+    top_n: int = 5,
+) -> list[RerankCandidate]:
+    """Rerank `candidates` against `query` with the Bedrock Rerank API.
+
+    Same contract as rerank_with_cohere: any dataclass with `.text`/`.score`,
+    and a fallback to the first `top_n` candidates if the call fails.
+    """
+    if not candidates:
+        return []
+
+    model_arn = (
+        f"arn:aws:bedrock:{settings.bedrock_rerank_region or settings.aws_region}"
+        f"::foundation-model/{settings.bedrock_rerank_model_id}"
+    )
+    try:
+        response = get_bedrock_rerank_client().rerank(
+            queries=[{"type": "TEXT", "textQuery": {"text": query}}],
+            sources=[
+                {
+                    "type": "INLINE",
+                    "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": c.text}},
+                }
+                for c in candidates
+            ],
+            rerankingConfiguration={
+                "type": "BEDROCK_RERANKING_MODEL",
+                "bedrockRerankingConfiguration": {
+                    "modelConfiguration": {"modelArn": model_arn},
+                    "numberOfResults": min(top_n, len(candidates)),
+                },
+            },
+        )
+    except Exception as exc:  # boto/network errors: degrade, don't break retrieval.
+        logger.warning("Bedrock rerank failed, falling back to fusion order: %s", exc)
+        return candidates[:top_n]
+
+    return [replace(candidates[item["index"]], score=item["relevanceScore"]) for item in response["results"]]
+
+
+def rerank_candidates(
+    query: str,
+    candidates: list[RerankCandidate],
+    top_n: int = 5,
+) -> list[RerankCandidate]:
+    """Rerank with the provider selected by RERANK_PROVIDER."""
+    if settings.rerank_provider == "bedrock":
+        return rerank_with_bedrock(query, candidates, top_n)
+    return rerank_with_cohere(query, candidates, top_n)
