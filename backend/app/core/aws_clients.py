@@ -1,9 +1,13 @@
 from functools import lru_cache
 
 import boto3
+from botocore.config import Config
 from opensearchpy import AWSV4SignerAuth, OpenSearch, RequestsHttpConnection
 
 from app.core.config import settings
+
+# boto3 keeps 10 connections by default; the ACL recheck reads one object per document in parallel.
+S3_MAX_CONNECTIONS = 32
 
 
 @lru_cache
@@ -17,7 +21,7 @@ def get_boto3_session() -> boto3.Session:
 
 @lru_cache
 def get_s3_client():
-    return get_boto3_session().client("s3")
+    return get_boto3_session().client("s3", config=Config(max_pool_connections=S3_MAX_CONNECTIONS))
 
 
 @lru_cache

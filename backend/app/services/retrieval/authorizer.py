@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol, TypeVar
 from urllib.parse import unquote, urlsplit
 
-from app.core.aws_clients import get_s3_client
+from app.core.aws_clients import S3_MAX_CONNECTIONS, get_s3_client
 from app.core.config import settings
 from app.models.context import RequestContext
 
 logger = logging.getLogger(__name__)
+
+# Shared by all requests, so load can't grow the thread count without limit.
+_acl_reads = ThreadPoolExecutor(max_workers=S3_MAX_CONNECTIONS, thread_name_prefix="acl-read")
+_client_lock = threading.Lock()
 
 
 class MetadataResult(Protocol):
@@ -78,7 +84,9 @@ def _sidecar_key(s3_uri: str, tenant_id: str) -> str | None:
 
 
 def _current_acl(sidecar_key: str) -> dict:
-    response = get_s3_client().get_object(Bucket=settings.s3_bucket_name, Key=sidecar_key)
+    with _client_lock:  # boto3 clients are thread-safe to use, but not to create
+        client = get_s3_client()
+    response = client.get_object(Bucket=settings.s3_bucket_name, Key=sidecar_key)
     body = json.loads(response["Body"].read())
     attrs = body["metadataAttributes"]
     return {
@@ -88,27 +96,31 @@ def _current_acl(sidecar_key: str) -> dict:
     }
 
 
+def _read_acl(sidecar_key: str, context: RequestContext) -> dict | None:
+    """None if it can't be read, which denies access."""
+    try:
+        return _current_acl(sidecar_key)
+    except Exception:
+        logger.exception(
+            "retrieval_acl_read_failed tenant=%s correlation=%s key=%s",
+            context.tenant_id,
+            context.correlation_id,
+            sidecar_key,
+        )
+        return None
+
+
 def filter_current_document_acl(results: list[ResultT], context: RequestContext) -> list[ResultT]:
     """Recheck S3 source metadata so a revoked share takes effect before KB sync."""
     authorized: list[ResultT] = []
-    acl_by_key: dict[str, dict | None] = {}
-    for result in results:
-        sidecar_key = _sidecar_key(result.s3_uri, context.tenant_id)
+    sidecar_keys = [_sidecar_key(result.s3_uri, context.tenant_id) for result in results]
+    unique_keys = list(dict.fromkeys(key for key in sidecar_keys if key is not None))
+    acl_by_key = dict(zip(unique_keys, _acl_reads.map(lambda key: _read_acl(key, context), unique_keys)))
+    for result, sidecar_key in zip(results, sidecar_keys):
         reason: str | None = None
         if sidecar_key is None:
             reason = "invalid_source_uri"
         else:
-            if sidecar_key not in acl_by_key:
-                try:
-                    acl_by_key[sidecar_key] = _current_acl(sidecar_key)
-                except Exception:
-                    logger.exception(
-                        "retrieval_acl_read_failed tenant=%s correlation=%s chunk=%s",
-                        context.tenant_id,
-                        context.correlation_id,
-                        result.chunk_id,
-                    )
-                    acl_by_key[sidecar_key] = None
             acl = acl_by_key[sidecar_key]
             if acl is None or acl.get("tenant_id") != context.tenant_id:
                 reason = "missing_or_mismatched_current_acl"
