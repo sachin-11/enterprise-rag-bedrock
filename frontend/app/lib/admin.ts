@@ -287,6 +287,28 @@ export async function runCopilot(message: string, history: CopilotMessage[]): Pr
   return (await response.json()) as CopilotResponse;
 }
 
+export interface PendingInvite {
+  invite_id: string;
+  email: string;
+  invited_by: string;
+  expires_at: string;
+}
+
+export async function getPendingInvites(): Promise<PendingInvite[]> {
+  const response = await apiFetch("/admin/invites");
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to load open invites (${response.status}).`));
+  }
+  return (await response.json()) as PendingInvite[];
+}
+
+export async function cancelInvite(inviteId: string): Promise<void> {
+  const response = await apiFetch(`/admin/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to cancel the invite (${response.status}).`));
+  }
+}
+
 export async function generateInvite(email: string): Promise<InviteResult> {
   const response = await apiFetch("/admin/invites", {
     method: "POST",

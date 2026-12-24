@@ -157,7 +157,7 @@ def join_org(email: str, password: str, org_slug: str) -> None:
 
     The only way to join an org someone else founded — org_slug here must
     already have come from a validated invite token (see
-    invite_service.decode_invite_token), never raw user input. Never grants
+    invite_service.get_usable_invite), never raw user input. Never grants
     the f"{org_slug}-admins" companion group; there's no invite-as-admin
     flow, matching signup()'s "founder is the only admin" v1 constraint.
     """

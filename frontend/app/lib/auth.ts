@@ -105,14 +105,19 @@ export async function resetPassword(email: string, confirmationCode: string, new
   }
 }
 
-export async function getInvitePreview(token: string): Promise<{ org_slug: string }> {
+export interface InvitePreview {
+  org_slug: string;
+  email?: string; // missing until the backend with email-bound invites is deployed
+}
+
+export async function getInvitePreview(token: string): Promise<InvitePreview> {
   const response = await fetch(`${API_BASE}/auth/invite-preview?token=${encodeURIComponent(token)}`, {
     credentials: "include",
   });
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, `This invite link is invalid (${response.status}).`));
   }
-  return (await response.json()) as { org_slug: string };
+  return (await response.json()) as InvitePreview;
 }
 
 export async function joinOrg(token: string, email: string, password: string): Promise<void> {
