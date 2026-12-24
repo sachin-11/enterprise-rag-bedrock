@@ -44,6 +44,10 @@ class Settings(BaseModel):
     # AWS_REGION — so it gets its own region and model.
     bedrock_rerank_region: str = os.getenv("BEDROCK_RERANK_REGION", "us-west-2")
     bedrock_rerank_model_id: str = os.getenv("BEDROCK_RERANK_MODEL_ID", "amazon.rerank-v1:0")
+    # HyDE searches with an LLM-written guess at the answer instead of the
+    # question. Off by default: on the eval set it lowered recall (0.96 vs 1.00)
+    # and costs an extra LLM call per question.
+    hyde_enabled: bool = os.getenv("HYDE_ENABLED", "false").lower() == "true"
     bedrock_guardrail_id: str = os.getenv("BEDROCK_GUARDRAIL_ID", "")
     bedrock_guardrail_version: str = os.getenv("BEDROCK_GUARDRAIL_VERSION", "DRAFT")
     # "open" (default): an AWS error while screening lets the text through.

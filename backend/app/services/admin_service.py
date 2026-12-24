@@ -321,16 +321,16 @@ def get_user_breakdown(tenant_id: str, days: int = 7) -> dict[str, UserBreakdown
 
 
 def get_knowledge_gaps(tenant_id: str, days: int = 30, limit: int = 20) -> list[KnowledgeGapRow]:
-    """Questions that repeatedly got zero retrieved sources back — the
-    strongest signal an admin has for "what's missing from our docs."
+    """Questions for which no retrieved chunk was clearly relevant — a hint at
+    "what's missing from our docs."
 
-    Uses the source_count metadata tagged in chat.py's _run_rag_pipeline
-    right after reranking (0 = nothing relevant was found), not a text
-    match against the generated answer — that stays correct even if the
-    answer's exact wording changes. Same client-side-grouping constraint as
-    get_user_breakdown: the filter grammar only supports one
+    Uses the strong_source_count metadata tagged in chat.py's
+    _run_rag_pipeline (see GAP_RELEVANCE_SCORE there for its accuracy), not a
+    text match for phrases like "I don't know". Runs without that tag (older
+    runs, cache hits) use source_count. Same client-side-grouping constraint
+    as get_user_breakdown: the filter grammar only supports one
     metadata_key/metadata_value pair per query, so this can't filter by
-    source_count server-side alongside the tenant filter.
+    a count server-side alongside the tenant filter.
 
     Grouping is by exact (lowercased, stripped) query text — a real-world
     limitation: "What's our refund policy?" and "refund policy?" count as
@@ -355,7 +355,7 @@ def get_knowledge_gaps(tenant_id: str, days: int = 30, limit: int = 20) -> list[
     gaps: dict[str, dict] = {}
     for row in rows:
         metadata = (row.extra or {}).get("metadata", {}) or {}
-        if metadata.get("source_count") != 0:
+        if metadata.get("strong_source_count", metadata.get("source_count")) != 0:
             continue  # not tagged (e.g. guardrail-blocked) or found something — not a gap
 
         query_text = (row.inputs or {}).get("query", "").strip()

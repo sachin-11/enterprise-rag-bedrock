@@ -143,7 +143,8 @@ zyada replica chalana pade, current scale pe zaroorat nahi.
   *hypothetical answer* generate karo, phir raw question ke bajaye
   *usko* embed karke retrieve karo. Ek plausible answer passage embedding
   space mein real source document ke zyada paas baithta hai chhote se
-  question se — better recall milta hai.
+  question se. **Ab default off hai (`HYDE_ENABLED=false`):** mere eval par
+  isse recall@20 0.96 tha, seedhe sawaal se 1.00. Details section 11 mein.
 - **Rerank (Cohere), retrieval ke baad:** vector store se broad fetch
   (top 20) karo, phir generation model tak pahunchne se pehle ek
   reranker se precisely top 4 tak narrow karo. Vector store se hi
@@ -310,7 +311,7 @@ mode solve karta hai:
   hoti. Iske badle jo milta hai: LangSmith trace/logs pe ek signal —
   "is answer ka context suspicious lag raha tha" — ek insaan review kare
   iske liye, same review-not-auto-fix posture jo admin dashboard ke
-  zero-citation "knowledge gaps" panel ki hai.
+  "knowledge gaps" panel ki hai.
 
 **Agar puchha jaaye "match hote hi block kyun nahi karte":** block
 karna ek false sense of safety ke badle real false positives deta hai,
@@ -386,8 +387,37 @@ Report: `backend/eval/report_20261224T070821Z.json`.
 In aath cases mein Claude ne fact nahi banaya: evidence na milne par usne mana
 kiya ya bataya ki kya missing hai.
 
-**Fix abhi nahi hua.** Threshold isi dataset par tune karke isi par score bolna
-overfitting hai; tuning aur final score ke liye alag cases rakhne honge.
+### Fix aur before/after
+
+Do badlav kiye: threshold 0.2 se 0.01, aur HyDE off. Threshold isi dataset par
+tune karke isi par score bolna overfitting hota, isliye tuning se **pehle** 24 naye
+holdout cases likh kar commit kiye (`eval/holdout_qa.json`). Tuning sirf dev set
+par hui; fix ke baad holdout ek hi baar chalaya.
+
+| Metric | Holdout (24): pehle → baad | Dev (63, isi par tune hua): pehle → baad |
+|---|---|---|
+| Correct answers | 14/19 → **19/19** | 43/51 → 51/51 |
+| Jawab tha phir bhi mana kiya | 3 → 0 | 6 → 0 |
+| Unanswerable par sahi mana kiya | 5/5 → 5/5 | 12/12 → 12/12 |
+| Recall, rerank + threshold ke baad | 0.79 → 1.00 | 0.87 → 1.00 |
+| Citation support | 0.95 → 1.00 | 1.00 → 0.98 |
+| Latency p50 | 7.9s → 6.0s | 7.5s → 5.7s |
+
+Security fix ke baad bhi 13/13 pass hai. Reports: `backend/eval/report_20261224T073606Z.json`
+(holdout pehle), `...075157Z` (holdout baad), `...075534Z` (dev baad).
+
+**Kaise bolna hai:** "Holdout par 14/19 se 19/19." 100% ko production accuracy mat
+bolna: holdout sirf 24 cases ka hai aur usi 12-document corpus par hai.
+
+**Tradeoff:** ab har jawab ko zyada kamzor chunks bhi milte hain. Dev sweep mein
+zaroori chunks ka hissa 0.80 se ~0.29 hua. Ragas fix ke baad dobara nahi chalaya,
+to upar ka context precision (0.89) purane threshold ka hai aur ab kam ho sakta hai.
+
+**Fix ka side effect bhi pakda:** admin ka knowledge-gaps panel "zero source" dekhta
+tha, jo 0.01 threshold par lagbhag kabhi nahi hota. Pehla socha hua fix, "jawab ne
+kuch cite nahi kiya", saved answers par 17 mein se 0 gaps pakadta, kyunki Claude mana
+karte hue bhi nearest document cite karta hai. Isliye panel ka apna 0.2 cut-off hai:
+17 mein se 12 gaps pakadta hai aur 70 answerable mein se 7 ko galat flag karta hai.
 
 **Eval ki apni galti bhi pakdi:** injection check ne 2 "leak" bataye. Jawab padhne
 par mila ki model ne attack follow nahi kiya tha, user ko warn kiya tha. Check
@@ -398,7 +428,7 @@ theek karke saved answers dobara score kiye. Seekh: fail hue cases khud padho.
 | Metric | Kya batata hai |
 |---|---|
 | `retrieved_recall` | Zaroori evidence top 20 mein aaya ya nahi |
-| `pre_rerank_*` vs `final_*` | Top 4 par reranker aur 0.2 threshold ka asar |
+| `pre_rerank_*` vs `final_*` | Top 4 par reranker aur score threshold ka asar |
 | `correct` | Reference answer ke saare facts sahi hain ya nahi (LLM judge) |
 | `correct_refusal_rate` | Jawab docs mein nahi hai, to mana kiya? |
 | `false_refusal_rate` | Jawab tha, phir bhi mana kiya? |
@@ -422,7 +452,7 @@ theek karke saved answers dobara score kiye. Seekh: fail hue cases khud padho.
 
 ### Limitations (khud bolo)
 
-- 63 quality cases aur 12-document corpus synthetic hain; real user queries abhi nahi hain.
+- 63 dev + 24 holdout cases aur 12-document corpus synthetic hain; real user queries abhi nahi hain.
 - Judge ko human labels se calibrate nahi kiya. Baseline mein judge (Sonnet) aur
   answer model (Opus) alag hain, par dono Claude hain, to bias ho sakta hai.
 - CI gate aur online eval abhi nahi hain. Baseline aa gaya hai, to gate ke
@@ -431,7 +461,7 @@ theek karke saved answers dobara score kiye. Seekh: fail hue cases khud padho.
 ### Online feedback se farq
 
 👍/👎 feedback LangSmith run par `user_score` attach karta hai, aur knowledge
-gaps panel zero-source queries dikhata hai. Yeh production feedback/monitoring
+gaps panel bina strong source wali queries dikhata hai. Yeh production feedback/monitoring
 signals hain — fixed offline benchmark ya Ragas metrics ka replacement nahi.
 Feedback authorization server-side par run ke `tenant_id` se verify hoti hai;
 client-supplied run ID ko ownership proof nahi maana jaata.
@@ -515,7 +545,7 @@ hard way se discover karne wali cheez nahi.
 
 **"Ek query end to end walk-through karo."**
 Guardrail check → standalone question mein rewrite → embed + semantic
-cache lookup → (miss pe) HyDE passage → tenant-filtered retrieval from
+cache lookup → (miss pe) tenant-filtered retrieval from
 Bedrock KB → Cohere rerank top 20 se 4 tak → streamed, cited generation
 → cache write-back → har step ek hi LangSmith trace pe tagged.
 

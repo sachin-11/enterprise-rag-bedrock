@@ -12,7 +12,7 @@ against the caller's document ACL **before** it reaches the model.
 flowchart LR
     U[User] --> API[FastAPI]
     API --> GIN[Guardrail INPUT<br/>Bedrock Guardrails]
-    GIN --> RW[Rewrite + HyDE<br/>Converse: fast model]
+    GIN --> RW[Rewrite, optional HyDE<br/>Converse: fast model]
     RW --> EMB[Embed query<br/>Titan Text Embeddings v2]
     EMB --> RET[Retrieve<br/>Bedrock KB / OpenSearch hybrid]
     RET --> ACL{ACL check<br/>tenant + document sharing}
@@ -26,7 +26,7 @@ flowchart LR
 
 | Feature | Where | Config |
 |---|---|---|
-| Converse API (Claude / Nova) | answer, rewrite, HyDE, admin copilot, error watchdog | `LLM_PROVIDER=bedrock`, `BEDROCK_FAST_MODEL_ID`, `BEDROCK_ANSWER_MODEL_ID` |
+| Converse API (Claude / Nova) | answer, rewrite, optional HyDE, admin copilot, error watchdog | `LLM_PROVIDER=bedrock`, `BEDROCK_FAST_MODEL_ID`, `BEDROCK_ANSWER_MODEL_ID` |
 | Titan Text Embeddings v2 | indexing and query embedding | `EMBEDDING_PROVIDER=bedrock` |
 | Rerank API | after retrieval | `RERANK_PROVIDER=bedrock` |
 | Guardrails (`ApplyGuardrail`) | user query and generated answer | `BEDROCK_GUARDRAIL_ID`, `GUARDRAIL_FAIL_MODE`, `GUARDRAIL_REQUIRED` |
@@ -76,4 +76,4 @@ once the calls have run, and add the RAGAS comparison (OpenAI vs Bedrock).
 - **How do you know the migration didn't hurt quality?** Run the same RAGAS
   eval set on each provider setting and compare before switching defaults.
 - **What does it cost?** Pay per token; start with the smaller model for
-  rewrite/HyDE and the larger one only for the final answer.
+  rewriting and the larger one only for the final answer.

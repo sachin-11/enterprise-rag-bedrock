@@ -277,6 +277,7 @@ def run_config(args: argparse.Namespace) -> dict[str, Any]:
         "retrieve_top_k": RETRIEVE_TOP_K,
         "rerank_top_n": RERANK_TOP_N,
         "min_relevance_score": MIN_RELEVANCE_SCORE,
+        "hyde_enabled": settings.hyde_enabled,
         "concurrency": args.concurrency,
     }
 

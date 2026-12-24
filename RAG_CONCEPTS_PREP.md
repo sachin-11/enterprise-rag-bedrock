@@ -30,8 +30,8 @@ Golden rule: kabhi bhi "humne best practice follow ki" mat bolna. Hamesha bolna
 
 ```
 input guardrail → query rewrite (history se "it/that" resolve) → semantic cache lookup
-→ (miss) HyDE passage → Bedrock KB retrieve top-20 (tenant + sharing filter ke saath)
-→ Cohere rerank 20 → 4 → score < 0.2 drop → cited generation (gpt-5.4-mini, max 1024 tokens)
+→ (miss) Bedrock KB retrieve top-20 (tenant + sharing filter ke saath)
+→ Cohere rerank 20 → 4 → score < 0.01 drop → cited generation (gpt-5.4-mini, max 1024 tokens)
 → output guardrail → PII redaction → cache store
 ```
 
@@ -95,7 +95,7 @@ process → retrieve → post-process → generate).
 mein ek bad answer ko trace karke dekh sakta hoon — kaunse chunks aaye, unke
 scores kya the, rerank ke baad kya bacha, LLM ne actually kya dekha.
 
-**Kyun aisa:** pre-retrieval (rewrite, HyDE), retrieval (filtered), post-retrieval
+**Kyun aisa:** pre-retrieval (rewrite), retrieval (filtered), post-retrieval
 (rerank + threshold), generation (grounded + cited), aur safety layers dono taraf.
 
 **Interview tip:** pipeline bolte waqt *security* zaroor mention karo — tenant
@@ -313,13 +313,13 @@ hai — bahut accurate, lekin slow. Isliye: bi-encoder se broad recall (top 20�
 cross-encoder se precise top-N.
 
 **Mere project mein:** Cohere **`rerank-v3.5`**, **20 → 4**, phir
-`MIN_RELEVANCE_SCORE = 0.2` se neeche wale drop (`chat.py`).
+`MIN_RELEVANCE_SCORE = 0.01` se neeche wale drop (`chat.py`).
 
 **Design decisions jo explain kar sakta hoon:**
 - **Rerank original (rewritten) question pe hota hai, HyDE passage pe nahi.**
-  Retrieval HyDE se hota hai (recall ke liye), lekin final relevance asli sawaal
-  se judge hoti hai — agar HyDE passage galat direction mein gaya to reranker
-  correct kar deta hai.
+  HyDE on ho (default off) to bhi final relevance asli sawaal se judge hoti hai.
+  Lekin reranker wahi chunk upar la sakta hai jo retrieve hua ho; HyDE sahi chunk
+  top 20 se bahar kar de to wo wapas nahi aata.
 - **Threshold rerank ke *baad*:** KB ka score aur Cohere ka score comparable
   nahi hain, isliye cutoff sirf Cohere score pe.
 - **Irrelevant chunk drop karna = security bhi:** har extra chunk prompt-injection
@@ -329,8 +329,10 @@ cross-encoder se precise top-N.
 - `rerank_with_cohere` generic hai (TypeVar) — Bedrock aur OpenSearch dono ke
   results pe kaam karta hai.
 
-**Honest part:** 0.2 conservative chosen hai, labeled eval pe tune nahi kiya
-(code comment mein bhi likha hai).
+**Eval se kya seekha:** pehle cut-off 0.2 tha, bina measure kiye. Usne 51 mein se 6
+sawaalon par sahi chunk hata diya; Hinglish par Cohere sahi chunk ko #1 rank karke
+bhi 0.03–0.10 score deta hai. Dev set par 0.01 chuna, alag holdout par check kiya
+(HyDE off ke saath 14/19 → 19/19). Tradeoff: ab zyada kamzor chunks bhi jaate hain.
 
 **Kya nahi kiya:** LLM-as-reranker (mehenga + slow), ya self-hosted cross-encoder
 (bge-reranker) — GPU infra maintain karna padta. Cohere API = zero ops.
@@ -377,7 +379,7 @@ hain (answer quality *girti* hai), aur injection surface badhta hai.
 
 **Mere project mein — har level pe cap:**
 - Retrieve 20, lekin LLM ko sirf **4** (rerank).
-- 4 mein se bhi score < 0.2 wale **drop**.
+- 4 mein se bhi score < 0.01 wale (saaf noise) **drop**.
 - Chat history: sirf last **3 turns** verbatim (`MAX_HISTORY_TURNS`), purane turns
   ek **rolling LLM summary** mein fold (`summarize_history`) — na poori history
   dump, na purana context lost.
@@ -420,11 +422,11 @@ liye), tab add karunga.
   retrievers).
 
 **Mere project mein — Advanced RAG, modular structure ke saath:**
-- *Pre-retrieval:* query rewrite (pronoun resolution, injection-hardened prompt),
-  HyDE.
+- *Pre-retrieval:* query rewrite (pronoun resolution, injection-hardened prompt);
+  HyDE optional, default off.
 - *Post-retrieval:* Cohere rerank + relevance threshold + injection scan.
 - *Modular:* har stage alag service file, independently traced aur testable;
-  **conditional flow** — guardrail block pe early exit, cache hit pe HyDE /
+  **conditional flow** — guardrail block pe early exit, cache hit pe
   retrieve / generate sab skip; **retriever swappable** — Bedrock KB ya
   OpenSearch hybrid, aur reranker dono pe same kaam karta hai.
 - Har LLM stage ka fallback: rewrite fail → original query; HyDE fail → standalone
@@ -445,7 +447,8 @@ document "answer jaisa". Inke embeddings door ho sakte hain. HyDE: LLM se ek
 *fake answer passage* likhwao, **usko** embed karke search karo — answer-to-answer
 similarity zyada hoti hai.
 
-**Mere project mein:** `query_service.py::generate_hyde_passage`
+**Mere project mein:** `query_service.py::generate_hyde_passage`, `HYDE_ENABLED` se
+on hota hai. **Default off**, kyunki eval mein nuksaan kiya (neeche).
 - 3–4 sentence ka passage, `temperature = 0.3` (thoda variety, zyada creative nahi).
 - Passage user ko **kabhi nahi dikhta**, sirf retrieval ke liye.
 - Sirf **cache miss** pe chalta hai — cache hit pe ye LLM call bachti hai.
@@ -454,15 +457,19 @@ similarity zyada hoti hai.
 
 **HyDE ka risk aur maine kaise handle kiya (yeh zaroor bolna):** HyDE passage
 hallucinated hota hai — agar LLM galat direction mein likhe to retrieval bhi
-galat jagah jaata hai. Mitigation: **rerank asli standalone question pe hota hai,
-HyDE pe nahi.** HyDE recall badhata hai, reranker precision wapas laata hai.
+galat jagah jaata hai. Rerank asli standalone question pe hota hai, par wo sirf
+retrieve hue chunks ko sort karta hai, chhoota hua chunk wapas nahi la sakta.
 
-**Tradeoff:** har cache-miss query pe ek extra LLM call (latency + cost). Mini
+**Maine measure kiya:** dev set par recall@20 HyDE se 0.961, seedhe sawaal se 1.0,
+dono saath mein bhi 1.0. HyDE ne 2 sawaal galat karaye (ek "Spaces" tab bana diya jo
+docs mein hai hi nahi). Isliye off kiya; ek LLM call bhi bachi. Bade ya alag corpus
+par result alag ho sakta hai, isliye code hataya nahi, setting bana di.
+
+**Tradeoff (on ho to):** har cache-miss query pe ek extra LLM call (latency + cost). Mini
 model use karke cost kam rakhi.
 
 **Kya nahi kiya:** multiple HyDE passages average karna (original paper jaisa) —
-N gunna cost. Aur HyDE ka impact eval se A/B measure nahi kiya abhi — next step:
-same test set pe HyDE on vs off, context recall compare.
+N gunna cost.
 
 ---
 
@@ -507,10 +514,10 @@ Dono case mein eval pe before/after compare.
 | Vector DB | Bedrock KB managed (+ OpenSearch HNSW standalone) | pgvector: Postgres stack mein nahi; Pinecone: data AWS ke bahar |
 | Similarity | Cosine (`cosinesimil`, cache 0.93) | Normalized vectors pe dot = same ranking |
 | Hybrid | Bedrock built-in; khud ka dense + BM25 + RRF (k=60) | Weighted fusion: labeled data chahiye |
-| Rerank | Cohere v3.5, 20 → 4, min score 0.2, original query pe | Self-hosted cross-encoder: GPU ops |
+| Rerank | Cohere v3.5, 20 → 4, min score 0.01, original query pe | Self-hosted cross-encoder: GPU ops |
 | Eval | Recall/MRR/NDCG, refusal, citations, security, ragas + 👍/👎 | CI gate: pehle baseline chahiye |
 | Context stuffing | 4 chunks, history 3 turns + summary, max 1024 | Contextual compression: extra LLM call |
 | Lost in middle | Kam chunks, relevance order, numbered citations | Reorder: 4 chunks pe faayda nahi |
 | RAG type | Advanced + modular (cache short-circuit, swappable retriever) | Agentic: latency; agents admin side pe use kiye |
-| HyDE | Yes, cache miss pe, T=0.3, fallback | Multi-passage HyDE: N× cost; A/B pending |
+| HyDE | Default off: recall@20 0.96 vs 1.0 bina HyDE ke | On karna: extra LLM call, eval mein faayda nahi |
 | Parent-child | Nahi (abhi) | Section metadata already stored → next step |

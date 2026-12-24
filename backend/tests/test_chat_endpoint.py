@@ -1,5 +1,6 @@
 import json
 import os
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from app.core.dependencies import get_current_user
 from app.main import app
 from app.models.user import CurrentUser
+from app.services import admin_service
 from app.services.bedrock_kb_service import KBRetrievalResult
 
 client = TestClient(app)
@@ -274,6 +276,7 @@ def test_direct_route_does_not_require_knowledge_base(monkeypatch):
 
 def test_hyde_failure_falls_back_to_standalone_query_as_retrieval_text(monkeypatch):
     _as_user("tenant-a")
+    monkeypatch.setattr("app.api.chat.settings.hyde_enabled", True)
     monkeypatch.setattr("app.api.chat.generate_hyde_passage", lambda query: None)
 
     captured = {}
@@ -321,3 +324,78 @@ def test_unknown_conversation_id_returns_404(monkeypatch):
     response = client.post("/chat/query", json={"query": "hi", "conversation_id": "does-not-exist"})
 
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("enabled", "expected"),
+    [(False, "What was Q1 revenue?"), (True, "Hypothetical answer about What was Q1 revenue?")],
+)
+def test_hyde_setting_controls_the_retrieval_text(monkeypatch, enabled, expected):
+    _as_user("tenant-a")
+    monkeypatch.setattr("app.api.chat.settings.hyde_enabled", enabled)
+    seen = []
+    monkeypatch.setattr(
+        "app.services.retrieval.gateway.retrieve_from_kb", lambda query, *args, **kwargs: seen.append(query) or []
+    )
+
+    client.post("/chat/query", json={"query": "What was Q1 revenue?"})
+
+    assert seen == [expected]
+
+
+def test_low_scoring_evidence_reaches_the_model_but_noise_does_not(monkeypatch):
+    # 0.03 is a real Cohere score for the correct chunk of a Hinglish question.
+    _as_user("tenant-a")
+    chunk = FAKE_KB["tenant-a"][0]
+    monkeypatch.setattr(
+        "app.api.chat.rerank_candidates",
+        lambda query, found, top_n: [replace(chunk, score=0.03), replace(chunk, chunk_id="noise", score=0.001)],
+    )
+
+    events = _parse_sse(client.post("/chat/query", json={"query": "What was Q1 revenue?"}).text)
+
+    sources = next(event["sources"] for event in events if event["type"] == "sources")
+    assert [source["chunk_id"] for source in sources] == [chunk.chunk_id]
+
+
+@pytest.mark.parametrize(("score", "strong"), [(0.03, 0), (0.6, 1)])
+def test_weak_evidence_is_tagged_as_a_gap_and_not_cached(monkeypatch, score, strong):
+    _as_user("tenant-a", is_admin=True)
+    run = SimpleNamespace(id="run-1", extra={})
+    stored = []
+    monkeypatch.setattr("app.api.chat.get_current_run_tree", lambda: run)
+    monkeypatch.setattr("app.services.cache_service.store", lambda *args: stored.append(args))
+    monkeypatch.setattr(
+        "app.api.chat.rerank_candidates",
+        lambda query, found, top_n: [replace(FAKE_KB["tenant-a"][0], score=score)],
+    )
+
+    client.post("/chat/query", json={"query": "What was Q1 revenue?"})
+
+    assert run.extra["metadata"]["source_count"] == 1
+    assert run.extra["metadata"]["strong_source_count"] == strong
+    # A cache hit carries no scores, so a cached gap would drop off the panel.
+    assert len(stored) == strong
+
+
+def test_knowledge_gaps_use_strong_sources_and_fall_back_for_older_runs(monkeypatch):
+    def run(query, **metadata):
+        return SimpleNamespace(extra={"metadata": metadata}, inputs={"query": query}, start_time=None)
+
+    runs = [
+        run("weak matches only", source_count=4, strong_source_count=0),
+        run("answered", source_count=4, strong_source_count=1),
+        run("old gap", source_count=0),
+        run("old answered", source_count=2),
+        run("blocked"),
+    ]
+    monkeypatch.setattr(
+        admin_service, "_langsmith_client", lambda: SimpleNamespace(list_runs=lambda **kwargs: iter(runs))
+    )
+    monkeypatch.setattr(
+        admin_service, "KnowledgeGapRow", lambda **kwargs: SimpleNamespace(**kwargs)
+    )
+
+    gaps = {gap.query for gap in admin_service.get_knowledge_gaps("tenant-a")}
+
+    assert gaps == {"weak matches only", "old gap"}

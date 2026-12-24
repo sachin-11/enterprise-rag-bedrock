@@ -52,11 +52,18 @@ logger = logging.getLogger(__name__)
 # earlier latency work this session — nothing to change there.
 RETRIEVE_TOP_K = 20
 RERANK_TOP_N = 4
-# Cohere's relevance_score is 0-1. Below this, a chunk is noise relative to
-# the query — feeding it to the LLM anyway just adds prompt-injection surface
-# and irrelevant-context risk for no benefit. 0.2 is conservative (keeps
-# loosely-related chunks) rather than tuned against a labeled eval set.
-MIN_RELEVANCE_SCORE = 0.2
+# Drops only clear noise; RERANK_TOP_N is what bounds the prompt. Cohere's 0-1
+# scores aren't comparable across languages: for Hinglish questions the right
+# chunk ranks first at 0.03-0.10. On eval/test_qa.json the lowest-scoring needed
+# chunk is 0.025, and the earlier 0.2 cut-off removed needed evidence in 6 of 51
+# questions.
+MIN_RELEVANCE_SCORE = 0.01
+# Only for the admin "knowledge gaps" panel: a question with no chunk at or
+# above this counts as a gap. Kept apart from MIN_RELEVANCE_SCORE because the
+# model must see weaker chunks. A rough signal: on the eval sets it flags 12 of
+# 17 unanswerable questions, and 7 of 70 answerable ones. (Citations don't work
+# as the signal: refusals also cite the nearest document.)
+GAP_RELEVANCE_SCORE = 0.2
 # Bounds the answer's own generation time/cost — a RAG answer citing a
 # handful of excerpts has no legitimate reason to run past this.
 ANSWER_MAX_TOKENS = 1024
@@ -233,7 +240,9 @@ async def _run_rag_pipeline(
         yield "token", cached.answer_text
         return
 
-    hyde_passage = await run_in_threadpool(generate_hyde_passage, standalone_query)
+    hyde_passage = (
+        await run_in_threadpool(generate_hyde_passage, standalone_query) if settings.hyde_enabled else None
+    )
     retrieval_query_text = hyde_passage or standalone_query
 
     # The gateway scopes the Bedrock query using trusted RequestContext,
@@ -260,13 +269,14 @@ async def _run_rag_pipeline(
         SourceCitation(chunk_id=result.chunk_id, doc_name=result.doc_name, excerpt=_excerpt(result.text))
         for result in reranked
     ]
-    # Tags source_count so the admin dashboard's "knowledge gaps" panel
-    # (app/services/admin_service.py::get_knowledge_gaps) can find questions
-    # that got zero citations back — the objective, phrasing-independent
-    # signal for "the KB has nothing on this," as opposed to grepping the
-    # generated answer text for phrases like "does not contain information."
+    # strong_source_count feeds the knowledge gaps panel
+    # (app/services/admin_service.py::get_knowledge_gaps); source_count is how
+    # many chunks the model was offered.
+    strong_source_count = sum(result.score >= GAP_RELEVANCE_SCORE for result in reranked)
     if run is not None:
-        run.extra.setdefault("metadata", {}).update({"source_count": len(sources)})
+        run.extra.setdefault("metadata", {}).update(
+            {"source_count": len(sources), "strong_source_count": strong_source_count}
+        )
     yield "sources", sources
 
     # Detection-only, not a filter — see injection_service.py's module
@@ -342,8 +352,9 @@ async def _run_rag_pipeline(
     yield "token", answer_text
     # Only reached if generation completed and the OUTPUT guardrail did not
     # intervene — a failed, partial, or blocked answer must never be cached
-    # as if it were a real one.
-    if cacheable:
+    # as if it were a real one. Nor is a likely gap: cache hits carry no scores,
+    # so repeats of it would drop off the knowledge gaps panel.
+    if cacheable and strong_source_count:
         cache_service.store(
             context.tenant_id,
             context.user_id,

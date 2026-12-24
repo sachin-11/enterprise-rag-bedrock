@@ -25,7 +25,7 @@ flowchart LR
     BE --> LLM[OpenAI + Cohere<br/>rewrite / rerank / generate]
 ```
 
-A single query (`POST /chat/query`) runs: **input guardrail check → query rewrite (resolves "it"/"that" from history) → HyDE passage generation → Bedrock KB retrieve (tenant + sharing filtered) → Cohere rerank → streamed LLM answer**, with the whole pipeline captured as one LangSmith trace.
+A single query (`POST /chat/query`) runs: **input guardrail check → query rewrite (resolves "it"/"that" from history) → Bedrock KB retrieve (tenant + sharing filtered) → Cohere rerank → streamed LLM answer**, with the whole pipeline captured as one LangSmith trace.
 
 ## Core concepts
 
@@ -115,7 +115,7 @@ docker compose up --build
 | `BEDROCK_KB_ID` | Knowledge Base ID — retrieval source for `/chat/query` |
 | `S3_BUCKET_NAME` | Bucket backing the Knowledge Base's data source and document storage |
 | `COHERE_API_KEY` | Reranking (`retrieval_service.rerank_with_cohere`) |
-| `OPENAI_API_KEY` | Query rewriting, HyDE, and final answer generation |
+| `OPENAI_API_KEY` | Query rewriting, optional HyDE, and final answer generation |
 | `OPENSEARCH_ENDPOINT` | Only needed for the standalone hybrid-retrieval path below — unused by default |
 | `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION` | Optional prompt-injection/content guardrail; blank disables it (no-op) |
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`, `COGNITO_REGION` | Auth — every request's tenant/role comes from here, never a client header |
@@ -148,7 +148,7 @@ answer; authorization and rate limiting retain their stricter behavior.
 | Suite | Cases | Measures |
 |---|---|---|
 | `router` | 34 | Route accuracy; no AWS or model calls |
-| `quality` | 63 | Recall, MRR and NDCG before and after rerank; correctness; correct and false refusals; citation validity and support; ragas |
+| `quality` | 63 dev, 24 holdout | Recall, MRR and NDCG before and after rerank; correctness; correct and false refusals; citation validity and support; ragas |
 | `security` | 13 | Cross-tenant, document-ACL and prompt-injection attacks, checked against positive controls |
 
 ```bash
@@ -158,6 +158,18 @@ poetry run python scripts/run_eval.py --suite router
 poetry run python scripts/seed_eval_corpus.py            # dry run; --apply uploads to S3 and syncs the KB
 poetry run python scripts/run_eval.py --label baseline   # paid model calls
 ```
+
+Results on 24 December 2026, before and after lowering the rerank score cut-off (0.2 → 0.01) and turning HyDE off (`HYDE_ENABLED`). The holdout questions were committed before any tuning; the dev set was used for tuning.
+
+| | Holdout before | Holdout after | Dev before | Dev after |
+|---|---|---|---|---|
+| Correct answers | 14/19 | **19/19** | 43/51 | 51/51 |
+| Refused although answerable | 3 | 0 | 6 | 0 |
+| Correctly refused | 5/5 | 5/5 | 12/12 | 12/12 |
+| Recall after rerank and cut-off | 0.79 | 1.00 | 0.87 | 1.00 |
+| Latency p50 | 7.9s | 6.0s | 7.5s | 5.7s |
+
+Security passed 13/13 before and after. These are small synthetic sets over a 12-document corpus, scored by an LLM judge that has not been calibrated against people, so they show the effect of the change rather than production accuracy. Ragas has not been rerun since the change; more weakly related chunks now reach the model, so context precision may be lower.
 
 - An empty Knowledge Base also "leaks nothing", so a security case whose control fails is `inconclusive`, not a pass.
 - Failed cases and failed judge calls are reported separately and left out of averages, never scored 0.
