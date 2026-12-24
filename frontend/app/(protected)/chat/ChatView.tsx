@@ -7,6 +7,8 @@ import { apiFetch } from "../../lib/auth";
 import { useAuth } from "../../context/AuthProvider";
 import { submitFeedback } from "../../lib/chat";
 import { ALLOWED_EXTENSIONS, isAllowedFile, syncKnowledgeBase, uploadFile } from "../../lib/documents";
+import { useChatShell } from "./ChatShell";
+import { EmptyState } from "./EmptyState";
 import type { Message, Source } from "./types";
 
 interface StreamEvent {
@@ -93,6 +95,7 @@ interface ChatViewProps {
 export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   const router = useRouter();
   const { user } = useAuth();
+  const { notifySaved } = useChatShell();
   const [messages, setMessages] = useState<Message[]>(initialMessages ?? []);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -288,6 +291,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       ]);
       setStreamingMessage(null);
       setIsLoading(false);
+      if (isDone) notifySaved();
 
       // First message of a new chat — the backend just created the
       // conversation. Move the URL to /chat/{id} so a refresh (or sharing the
@@ -301,7 +305,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
         router.replace(`/chat/${newConversationId}`);
       }
     },
-    [router],
+    [router, notifySaved],
   );
 
   const handleSend = useCallback(() => {
@@ -358,8 +362,12 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
         }}
       >
         {messages.length === 0 && !isLoading ? (
-          <div className="flex h-full items-center justify-center">
-            <EmptyState isAdmin={user?.is_admin ?? false} />
+          <div className="flex min-h-full items-center justify-center">
+            <EmptyState
+              isAdmin={user?.is_admin ?? false}
+              onAsk={(question) => void ask(question)}
+              onUpload={() => fileInputRef.current?.click()}
+            />
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-5">
@@ -453,22 +461,6 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
         </div>
       </div>
     </main>
-  );
-}
-
-function EmptyState({ isAdmin }: { isAdmin: boolean }) {
-  return (
-    <div className="flex flex-col items-center text-center">
-      <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-lg font-semibold text-white shadow-lg shadow-blue-500/20">
-        AI
-      </div>
-      <h2 className="text-xl font-semibold text-gray-900">Ask about your documents</h2>
-      <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-500">
-        {isAdmin
-          ? "Upload a PDF or DOCX, then ask a question — every answer is cited back to the exact source."
-          : "Ask a question about the documents your admin has shared with you — every answer is cited back to the exact source."}
-      </p>
-    </div>
   );
 }
 

@@ -30,5 +30,8 @@ class DynamoDBConversationRepository:
     def touch(self, context, conversation_id):
         conversation_store.touch_conversation(context.user_id, conversation_id)
 
+    def rename(self, context, conversation_id, title):
+        return conversation_store.rename_conversation(context.user_id, conversation_id, title)
+
     def delete(self, context, conversation_id):
         return conversation_store.delete_conversation(context.user_id, conversation_id)

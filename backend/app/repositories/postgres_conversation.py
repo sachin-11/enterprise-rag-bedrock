@@ -79,6 +79,13 @@ class PostgresConversationRepository:
             row = db.scalar(select(Conversation).where(*self._scope(context, conversation_id)))
             if row: row.updated_at = datetime.now(timezone.utc)
 
+    def rename(self, context, conversation_id, title):
+        with self._sessions.begin() as db:
+            row = db.scalar(select(Conversation).where(*self._scope(context, conversation_id)))
+            if row is None: return None
+            row.title = title
+            return ConversationSummary(conversation_id=row.conversation_id, title=title, created_at=row.created_at, updated_at=row.updated_at)
+
     def delete(self, context, conversation_id):
         with self._sessions.begin() as db:
             row = db.scalar(select(Conversation).where(*self._scope(context, conversation_id)))

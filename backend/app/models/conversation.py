@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 from app.models.chat import SourceCitation, is_not_found
 
@@ -31,6 +31,18 @@ class ConversationSummary(BaseModel):
 
 class ConversationDetail(ConversationSummary):
     messages: list[MessageRecord]
+
+
+class RenameConversationRequest(BaseModel):
+    title: str = Field(max_length=100)
+
+    @field_validator("title")
+    @classmethod
+    def _clean(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("Title can't be empty")
+        return value
 
 
 class ConversationListResponse(BaseModel):
