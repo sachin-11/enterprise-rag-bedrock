@@ -1,0 +1,6 @@
+[
+  {"run_id": "20261224T115816Z", "note": "Before the answer prompt was changed to fix these mistakes. The full set has not been rerun with the new prompt."},
+  {"run_id": "20261224T120825Z", "note": "Same model and old answer prompt, on questions that were not used for tuning."},
+  {"run_id": "20261224T113256Z", "note": "Comparison model, old answer prompt. Reranking was skipped for one question."},
+  {"run_id": "20261224T114311Z", "note": "Comparison model, old answer prompt, on questions that were not used for tuning."}
+]

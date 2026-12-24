@@ -92,9 +92,30 @@ export interface EvalQuestionRow {
   context_recall: number | null;
 }
 
+export interface EvalReportSummary {
+  run_id: string;
+  ran_at: string;
+  dataset: string;
+  answer_model: string;
+  judge_model: string;
+  is_live_model: boolean;
+  git_commit: string;
+  note: string;
+  correct_count: number;
+  answerable_count: number;
+  refused_count: number;
+  unanswerable_count: number;
+  security_passed: number | null;
+  security_total: number | null;
+  latency_p50_seconds: number | null;
+  gate_failures: string[];
+  mistakes: { question: string; answer: string; reference: string }[];
+}
+
 export interface EvalResult {
   history: EvalRunSummary[];
   latest_rows: EvalQuestionRow[];
+  reports?: EvalReportSummary[]; // missing until the backend with this field is deployed
 }
 
 export interface LiveAnswerRow {

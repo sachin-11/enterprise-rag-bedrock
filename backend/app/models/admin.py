@@ -149,9 +149,41 @@ class FeedbackTrendResponse(BaseModel):
     points: list[FeedbackTrendPoint]
 
 
+class EvalMistake(BaseModel):
+    question: str
+    answer: str
+    reference: str
+
+
+class EvalReportSummary(BaseModel):
+    """One full quality run listed in eval/published_runs.json."""
+
+    run_id: str
+    ran_at: datetime
+    dataset: str
+    answer_model: str
+    judge_model: str
+    # Whether answer_model is the one this server answers with now. The prompt
+    # may still have changed since the run; `note` says so when it has.
+    is_live_model: bool
+    git_commit: str
+    note: str
+    correct_count: int
+    answerable_count: int
+    refused_count: int
+    unanswerable_count: int
+    # None when the run did not include the security suite.
+    security_passed: int | None
+    security_total: int | None
+    latency_p50_seconds: float | None
+    gate_failures: list[str]  # empty means the gate passed
+    mistakes: list[EvalMistake]
+
+
 class EvalResponse(BaseModel):
     # Oldest -> newest, one entry per run of scripts/run_eval.py, for a
     # quality-over-time trend. Empty until that script has been run at least
     # once — this data isn't produced by live traffic.
     history: list[EvalRunSummary]
     latest_rows: list[EvalQuestionRow]
+    reports: list[EvalReportSummary]
