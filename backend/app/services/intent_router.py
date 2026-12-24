@@ -10,11 +10,37 @@ import re
 from app.models.orchestration import RouteType
 
 _GREETING = re.compile(r"^\s*(hi|hello|hey|namaste|thanks|thank you)[!.\s]*$", re.IGNORECASE)
-_ESCALATE = re.compile(r"\b(human|agent|representative|support person|insaan)\b", re.IGNORECASE)
-_WRITE_TOOL = re.compile(
-    r"\b(create|raise|submit|book|cancel|update)\b.*\b(ticket|leave|request|case)\b", re.IGNORECASE
+# A keyword alone ("human", "agent", "leave", "balance") says what a message is
+# about, not what the user wants done: "human resources policy" and "how do I
+# submit a leave request?" are document questions. Each non-RAG route therefore
+# needs the shape of a request, and anything unclear falls through to RAG.
+_PERSON = r"(?:human(?!\s+resources?\b)|agent|representative|support person|real person|insaan)"
+_ESCALATE = re.compile(
+    rf"\b(?:talk|speak|chat|connect|transfer|escalate)\b.{{0,20}}\b(?:to|with)\b.{{0,20}}\b{_PERSON}\b"
+    rf"|\b(?:need|want|get me)\s+(?:an?\s+)?(?:(?:real|live|human|support)\s+)?{_PERSON}\s*(?:$|[.!?,]|please\b|now\b)"
+    r"|\binsaan\s+se\b.{0,20}\bbaat\b",
+    re.IGNORECASE,
 )
-_READ_TOOL = re.compile(r"\b(check|show|what is|how much)\b.*\b(balance|ticket status|leave balance)\b", re.IGNORECASE)
+_WRITE_VERB = r"(?:create|raise|submit|book|cancel|update)"
+_WRITE_OBJECT = r"(?:ticket|leave|request|case)"
+_WRITE_TOOL = re.compile(
+    # Imperative at the start of a sentence: "Please cancel my leave".
+    r"(?:^|[.!?,;]\s*)(?:please\s+)?"
+    r"(?:(?:can|could|will|would) you\s+(?:please\s+)?|i (?:want|need) to\s+|i(?:'d| would) like to\s+)?"
+    rf"{_WRITE_VERB}\b(?!\s+on\b).*\b{_WRITE_OBJECT}\b"
+    # Hinglish imperative: "meri leave cancel kar do".
+    rf"|\b{_WRITE_OBJECT}\b.{{0,20}}\b{_WRITE_VERB}\s+(?:karo|kardo|kar do|kar dijiye|kar dena)\b",
+    re.IGNORECASE,
+)
+_RECORD = r"(?:balance|ticket status|status of my ticket)"
+_READ_TOOL = re.compile(
+    # The caller's own record, not the policy about balances in general.
+    rf"\b(?:check|show(?: me)?|tell me|what is|what's|how much is)\s+(?:my\b.{{0,20}}\b{_RECORD}|the status of my ticket)\b"
+    rf"|^\s*(?:please\s+)?(?:check|show)\s+(?:me\s+)?(?:the\s+)?(?:leave balance|ticket status)\b"
+    r"|\bhow much\b.{0,20}\bbalance\b.{0,10}\b(?:do i have|left)\b"
+    r"|\b(?:mera|meri|mere)\b.{0,20}\bbalance\b.{0,20}\b(?:kitna|kitni|batao|dikhao|check)\b",
+    re.IGNORECASE,
+)
 
 
 def route_request(message: str) -> RouteType:

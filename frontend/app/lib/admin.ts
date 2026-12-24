@@ -76,20 +76,20 @@ export interface EvalRunSummary {
   run_id: string;
   ran_at: string;
   question_count: number;
-  avg_faithfulness: number;
-  avg_answer_relevancy: number;
-  avg_context_precision: number;
-  avg_context_recall: number;
+  avg_faithfulness: number | null;
+  avg_answer_relevancy: number | null;
+  avg_context_precision: number | null;
+  avg_context_recall: number | null;
 }
 
 export interface EvalQuestionRow {
   question: string;
   answer: string;
   reference: string;
-  faithfulness: number;
-  answer_relevancy: number;
-  context_precision: number;
-  context_recall: number;
+  faithfulness: number | null;
+  answer_relevancy: number | null;
+  context_precision: number | null;
+  context_recall: number | null;
 }
 
 export interface EvalResult {

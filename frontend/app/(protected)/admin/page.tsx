@@ -90,8 +90,8 @@ function formatScore(value: number | null | undefined): string {
 // is visible at a glance instead of requiring someone to read every number.
 const EVAL_SCORE_WARN_THRESHOLD = 0.5;
 
-function evalScoreClass(value: number): string {
-  return value < EVAL_SCORE_WARN_THRESHOLD ? "font-medium text-red-600" : "text-gray-700";
+function evalScoreClass(value: number | null): string {
+  return value !== null && value < EVAL_SCORE_WARN_THRESHOLD ? "font-medium text-red-600" : "text-gray-700";
 }
 
 // A week-over-week drop this large is the "satisfaction dropped 20%"

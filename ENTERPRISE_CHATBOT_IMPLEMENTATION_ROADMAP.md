@@ -35,7 +35,7 @@ Legend: **Available** = usable implementation exists, **Partial** = foundation e
 | Prompt-injection protection | Partial | Retrieved chunks are scanned, but detection is logging-only and flagged content still reaches the model. |
 | Citation validation | Missing | The prompt asks for `[n]` citations and source objects are returned, but citation indices/claims are not validated before response. |
 | End-to-end tracing | Available | LangSmith root and child traces carry tenant/user metadata. |
-| Golden-dataset evaluation | Available | RAGAS script, test dataset and stored results exist; CI quality gates are not configured. |
+| Golden-dataset evaluation | Available | Router, quality and security suites with labelled datasets exist (`scripts/run_eval.py`); no baseline has been run on the new dataset and CI quality gates are not configured. |
 | Human escalation | Partial | Error watchdog/admin notification exists; user-requested agent handoff and case lifecycle do not. |
 | Document versioning | Missing | Upload hash/dedup exists, but no logical document/version model, active-version switch or rollback. |
 | Per-tenant cost limits | Missing | Dashboard reporting exists, but hard/soft daily and monthly limits are not enforced. |

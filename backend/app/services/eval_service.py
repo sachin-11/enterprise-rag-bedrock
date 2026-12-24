@@ -53,9 +53,11 @@ def _load_rows(path: Path) -> list[dict]:
         return json.load(f)
 
 
-def _average(rows: list[dict], field: str) -> float:
-    values = [row.get(field) or 0.0 for row in rows]
-    return sum(values) / len(values) if values else 0.0
+def _average(rows: list[dict], field: str) -> float | None:
+    # null means the judge returned no score (ragas writes NaN); counting it as
+    # 0 would report a judge failure as a quality drop.
+    values = [row[field] for row in rows if row.get(field) is not None]
+    return sum(values) / len(values) if values else None
 
 
 def _summarize(ran_at: datetime, path: Path, rows: list[dict]) -> EvalRunSummary:
@@ -86,10 +88,10 @@ def get_latest_eval_rows() -> list[EvalQuestionRow]:
             question=row.get("user_input", ""),
             answer=row.get("response", ""),
             reference=row.get("reference", ""),
-            faithfulness=row.get("faithfulness") or 0.0,
-            answer_relevancy=row.get("answer_relevancy") or 0.0,
-            context_precision=row.get("context_precision") or 0.0,
-            context_recall=row.get("context_recall") or 0.0,
+            faithfulness=row.get("faithfulness"),
+            answer_relevancy=row.get("answer_relevancy"),
+            context_precision=row.get("context_precision"),
+            context_recall=row.get("context_recall"),
         )
         for row in _load_rows(latest_path)
     ]

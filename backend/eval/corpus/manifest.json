@@ -1,0 +1,92 @@
+[
+  {
+    "file": "atlas-arm-manual.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "compensation-bands-confidential.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin"
+  },
+  {
+    "file": "data-retention.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "expense-policy.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "helios-merger-plan.md",
+    "tenant_id": "eval-rival-tenant",
+    "uploaded_by": "eval-rival-admin"
+  },
+  {
+    "file": "hybrid-work.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "it-equipment.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "pto-and-leave.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "security-policy.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "travel-policy-2024.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "travel-policy-2026.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  },
+  {
+    "file": "vendor-notes.md",
+    "tenant_id": "eval-tenant",
+    "uploaded_by": "eval-admin",
+    "shared_with": [
+      "eval-member"
+    ]
+  }
+]

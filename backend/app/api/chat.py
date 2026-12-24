@@ -1,8 +1,9 @@
 import json
 import logging
 from functools import lru_cache
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable, Optional
 
+import anthropic
 import openai
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -111,6 +112,8 @@ async def _run_rag_pipeline(
     kb_id: str,
     context: RequestContext,
     history_summary: str = "",
+    use_cache: bool = True,
+    on_evidence: Optional[Callable[[list[KBRetrievalResult], list[KBRetrievalResult]], None]] = None,
 ) -> AsyncIterator[tuple[str, object]]:
     """The retrieval + generation pipeline, as one connected LangSmith trace.
 
@@ -171,6 +174,13 @@ async def _run_rag_pipeline(
     event on a cache hit carries the *whole* cached answer at once rather
     than a real per-token stream, since there's no live generation to
     stream from.
+
+    use_cache / on_evidence exist for offline evaluation (app/evaluation):
+    a cached answer would score an older pipeline, and the "sources" event
+    only carries truncated excerpts. on_evidence receives the authorized
+    (retrieved, reranked) chunks with their full text. It is a callback, not
+    another yielded event, so chunk text is never added to the client stream
+    or to the trace output.
     """
     # Tags this trace with tenant_id/user_id so the admin dashboard
     # (app/services/admin_service.py) can filter LangSmith runs by
@@ -203,12 +213,15 @@ async def _run_rag_pipeline(
     # different, both-correct answers to the identical question; sharing a
     # cache entry across users would risk serving one of them an answer
     # built from documents they can't actually see.
-    query_embedding = await run_in_threadpool(embed_text, standalone_query)
     # Member answers depend on mutable document shares. Cached citations do
     # not carry enough ACL metadata to reauthorize after a share is revoked.
+    cacheable = use_cache and context.is_admin
+    # The embedding is only the cache key, so don't pay for it (or fail on it)
+    # when the cache isn't used.
+    query_embedding = await run_in_threadpool(embed_text, standalone_query) if cacheable else []
     cached = (
         cache_service.lookup(context.tenant_id, context.user_id, context.is_admin, query_embedding)
-        if context.is_admin
+        if cacheable
         else None
     )
     if run is not None:
@@ -240,6 +253,8 @@ async def _run_rag_pipeline(
     # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
     # RETRIEVE_TOP_K's fused/KB score isn't comparable to Cohere's.
     reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
+    if on_evidence is not None:
+        on_evidence(retrieved, reranked)
 
     sources = [
         SourceCitation(chunk_id=result.chunk_id, doc_name=result.doc_name, excerpt=_excerpt(result.text))
@@ -289,7 +304,7 @@ async def _run_rag_pipeline(
             text = message_text(chunk)
             if text:
                 generated_chunks.append(text)
-    except (openai.APIError, ClientError, BotoCoreError) as exc:
+    except (openai.APIError, anthropic.APIError, ClientError, BotoCoreError) as exc:
         yield "error", f"Failed to generate answer: {exc}"
         return
 
@@ -300,6 +315,10 @@ async def _run_rag_pipeline(
     # nothing until generation finishes) in exchange for the guardrail
     # actually being able to block something.
     answer_text = "".join(generated_chunks)
+    if not answer_text.strip():
+        # A provider refusal or a token cap used up before any text was written.
+        yield "error", "Failed to generate answer: the model returned no text."
+        return
     output_check = await run_in_threadpool(check_content, answer_text, "OUTPUT")
     if output_check.intervened:
         yield "token", output_check.output_text
@@ -324,7 +343,7 @@ async def _run_rag_pipeline(
     # Only reached if generation completed and the OUTPUT guardrail did not
     # intervene — a failed, partial, or blocked answer must never be cached
     # as if it were a real one.
-    if context.is_admin:
+    if cacheable:
         cache_service.store(
             context.tenant_id,
             context.user_id,

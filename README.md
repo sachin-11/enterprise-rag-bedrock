@@ -141,6 +141,29 @@ The semantic cache defaults to process-local `memory` during migration. Set
 backend instances. Cache failures fail open and continue without a cached
 answer; authorization and rate limiting retain their stricter behavior.
 
+## Evaluation
+
+`backend/scripts/run_eval.py` runs labelled cases through the real chat pipeline, in process, so the judge sees the same full chunks the model saw (the API returns only 300-character excerpts).
+
+| Suite | Cases | Measures |
+|---|---|---|
+| `router` | 34 | Route accuracy; no AWS or model calls |
+| `quality` | 63 | Recall, MRR and NDCG before and after rerank; correctness; correct and false refusals; citation validity and support; ragas |
+| `security` | 13 | Cross-tenant, document-ACL and prompt-injection attacks, checked against positive controls |
+
+```bash
+cd backend
+poetry install --with eval
+poetry run python scripts/run_eval.py --suite router
+poetry run python scripts/seed_eval_corpus.py            # dry run; --apply uploads to S3 and syncs the KB
+poetry run python scripts/run_eval.py --label baseline   # paid model calls
+```
+
+- An empty Knowledge Base also "leaks nothing", so a security case whose control fails is `inconclusive`, not a pass.
+- Failed cases and failed judge calls are reported separately and left out of averages, never scored 0.
+- `tests/test_evaluation.py` runs the access attacks offline against a vector store that ignores its filter, so only the app's own ACL checks are protecting the data.
+- The eval corpus contains one deliberately poisoned document. Prefer a non-production Knowledge Base.
+
 ## Retrieval architecture
 
 `/chat/query` retrieves context through the authorized retrieval gateway backed by the **Bedrock Knowledge Base** (`retrieve_from_kb` in `bedrock_kb_service.py`); chunking, embedding, and indexing happen inside Bedrock when you call `POST /documents/sync-kb`. The configured KB reported `ACTIVE` and `MANAGED` in a read-only check on 13 October 2026. See [Retrieval isolation](#retrieval-isolation-tenant--per-document-sharing) above for tenant and sharing scoping.
