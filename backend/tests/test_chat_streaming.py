@@ -80,6 +80,12 @@ def test_saved_not_found_reply_is_still_recognised_after_a_reload():
     assert record("assistant", NOT_FOUND_MESSAGE) is True
     assert record("assistant", "Revenue grew 12% [1].") is False
     assert record("user", NOT_FOUND_MESSAGE) is False
+    assert record("assistant", "I couldn\u2019t find this in your documents. They only cover leave [1].") is True
+
+
+def test_reply_from_the_model_without_an_answer_is_also_marked_not_found(monkeypatch):
+    _stream(monkeypatch, NOT_FOUND_MESSAGE, " They only mention revenue [1].")
+    assert {"type": "not_found"} in _ask()
 
 
 def test_answer_is_sent_in_pieces(monkeypatch, writes):

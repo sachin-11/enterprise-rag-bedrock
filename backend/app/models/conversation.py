@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
 
-from app.models.chat import NOT_FOUND_MESSAGE, SourceCitation
+from app.models.chat import SourceCitation, is_not_found
 
 
 class MessageRecord(BaseModel):
@@ -19,7 +19,7 @@ class MessageRecord(BaseModel):
     @computed_field
     @property
     def not_found(self) -> bool:
-        return self.role == "assistant" and self.content == NOT_FOUND_MESSAGE
+        return self.role == "assistant" and is_not_found(self.content)
 
 
 class ConversationSummary(BaseModel):

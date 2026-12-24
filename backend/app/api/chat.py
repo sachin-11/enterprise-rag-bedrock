@@ -18,7 +18,7 @@ from app.core.dependencies import get_request_context
 from app.core.llm import get_chat_llm, message_text
 from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
-from app.models.chat import NOT_FOUND_MESSAGE, ChatQueryRequest, FeedbackRequest, SourceCitation
+from app.models.chat import NOT_FOUND_MESSAGE, ChatQueryRequest, FeedbackRequest, SourceCitation, is_not_found
 from app.models.user import MessageResponse
 from app.services import cache_service, error_watchdog_service, online_eval_service
 from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
@@ -73,10 +73,15 @@ TITLE_MAX_CHARS = 60
 # trace and the error watchdog.
 ANSWER_FAILED_MESSAGE = "We couldn't finish this answer. Please try again."
 
-_ANSWER_SYSTEM_PROMPT = """\
+_ANSWER_SYSTEM_PROMPT = f"""\
 You are an assistant that answers questions using only the provided context excerpts. Cite the \
-excerpt(s) you used inline with their bracketed number, e.g. [1] or [1][2]. If the context does not \
-contain enough information to answer, say so plainly instead of guessing or using outside knowledge.
+excerpt(s) you used inline with their bracketed number, e.g. [1] or [1][2]. Never guess or use outside \
+knowledge.
+
+If the excerpts do not contain the answer, start your reply with exactly this sentence, in English: \
+{NOT_FOUND_MESSAGE} You may add one short sentence, in the user's language, on what the documents do \
+say about the topic. If they answer only part of the question, answer that part and say which part you \
+couldn't find; do not use that sentence. Never mention "context" or "excerpts" to the user.
 
 Keep answers short, and get these right:
 - Calculations: write out each step with its numbers, and give the total only after the steps.
@@ -159,9 +164,6 @@ async def _run_rag_pipeline(
                                                 starts, so the client can show
                                                 progress
       - ("sources", list[SourceCitation])   — once, before generation starts
-      - ("not_found", None)                  — once, when no passage matched;
-                                                NOT_FOUND_MESSAGE follows as
-                                                the only token
       - ("token", str)                       — repeatedly, as text streams in
       - ("guardrail", str)                   — once, if the INPUT or OUTPUT
                                                 guardrail intervened (this is
@@ -323,7 +325,6 @@ async def _run_rag_pipeline(
     if not reranked:
         # Nothing for the model to read, so don't ask it: it answered with
         # "the provided context is empty", which means nothing to a user.
-        yield "not_found", None
         yield "token", NOT_FOUND_MESSAGE
         return
 
@@ -559,8 +560,6 @@ async def chat_query(
             elif kind == "sources":
                 sources = data
                 yield _sse({"type": "sources", "sources": [s.model_dump() for s in sources]})
-            elif kind == "not_found":
-                yield _sse({"type": "not_found"})
             elif kind == "token":
                 collected_text.append(data)
                 yield _sse({"type": "token", "text": data})
@@ -580,6 +579,8 @@ async def chat_query(
             return
 
         answer_text = "".join(collected_text)
+        if is_not_found(answer_text):
+            yield _sse({"type": "not_found"})
         if evidence and run_id and not blocked:
             online_eval_args.update(
                 tenant_id=tenant_id,
