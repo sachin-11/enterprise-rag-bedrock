@@ -167,7 +167,11 @@ export async function joinOrg(token: string, email: string, password: string): P
 }
 
 export async function logout(): Promise<void> {
-  await request(`${API_BASE}/auth/logout`, { method: "POST" });
+  const response = await request(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error("The server is having trouble right now. Please try again.");
 }
 
 /** Restores the session from the httpOnly cookie on page load. Returns null if not logged in. */

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useToast } from "../../components/Toasts";
 import {
   deleteConversation,
   listConversations,
@@ -23,6 +24,7 @@ interface ConversationSidebarProps {
 export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const showToast = useToast();
   const { savedCount, startNewChat } = useChatShell();
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,11 +86,12 @@ export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProp
   const handleDelete = useCallback(
     async (conversationId: string) => {
       await deleteConversation(conversationId);
+      showToast("Chat deleted.");
       setConversations((prev) => prev && prev.filter((c) => c.conversation_id !== conversationId));
       void load();
       if (pathname === `/chat/${conversationId}`) router.push("/chat");
     },
-    [pathname, router, load],
+    [pathname, router, load, showToast],
   );
 
   return (

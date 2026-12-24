@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
 import { ChatShell } from "./ChatShell";
+
+export const metadata: Metadata = { title: "Chat" };
 
 export default function ChatLayout({ children }: { children: ReactNode }) {
   return (

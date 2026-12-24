@@ -83,6 +83,7 @@ function JoinForm() {
           </label>
           <input
             id="email"
+            autoComplete="email"
             type="email"
             required
             readOnly={isEmailFixed}
@@ -103,6 +104,7 @@ function JoinForm() {
           </label>
           <input
             id="password"
+            autoComplete="new-password"
             type="password"
             required
             minLength={8}
@@ -113,7 +115,7 @@ function JoinForm() {
           <p className="mt-1 text-xs text-gray-500">At least 8 characters, with uppercase, lowercase, and a number.</p>
         </div>
 
-        {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
         <button
           type="submit"
