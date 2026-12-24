@@ -42,7 +42,7 @@ FAKE_KB = {
 }
 
 
-def _fake_retrieve_from_kb(query_text, kb_id, tenant_id, user_id, is_admin, top_k=20):
+def _fake_retrieve_from_kb(query_text, kb_id, tenant_id, user_id, is_admin, top_k=20, document_key=None):
     return list(FAKE_KB.get(tenant_id, []))
 
 
@@ -272,7 +272,7 @@ def test_hyde_failure_falls_back_to_standalone_query_as_retrieval_text(monkeypat
 
     captured = {}
 
-    def _capture_retrieve(query_text, kb_id, tenant_id, user_id, is_admin, top_k=20):
+    def _capture_retrieve(query_text, kb_id, tenant_id, user_id, is_admin, top_k=20, document_key=None):
         captured["query_text"] = query_text
         return []
 

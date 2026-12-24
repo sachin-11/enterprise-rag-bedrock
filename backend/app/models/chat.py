@@ -1,4 +1,5 @@
 from typing import Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,6 +23,8 @@ class ChatQueryRequest(BaseModel):
     # from conversation_store — a client no longer supplies it, so it can't
     # be spoofed or dropped by a buggy/malicious frontend.
     conversation_id: Optional[str] = None
+    # Search only this document. Applies to this question, not the conversation.
+    document_id: Optional[UUID] = None
 
 
 class SourceCitation(BaseModel):

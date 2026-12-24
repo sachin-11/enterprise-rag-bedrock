@@ -1,11 +1,12 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
 import { ErrorState } from "../../components/ErrorState";
-import { listDocuments, type DocumentSummary } from "../../lib/documents";
+import type { DocumentSummary } from "../../lib/documents";
+import type { DocumentsState } from "./useDocuments";
 
 interface EmptyStateProps {
   isAdmin: boolean;
+  documents: DocumentsState;
+  /** The only document being searched, if the user picked one. */
+  chosenDocument?: DocumentSummary;
   onAsk: (question: string) => void;
   onUpload: () => void;
 }
@@ -15,11 +16,21 @@ interface EmptyStateProps {
  * because a general question ("what do my documents cover?") finds only weakly
  * related passages.
  */
-function suggestQuestions(documents: DocumentSummary[]): string[] {
+function suggestQuestions(documents: DocumentSummary[], chosenDocument?: DocumentSummary): string[] {
+  if (chosenDocument) {
+    return [
+      "What is this document about?",
+      "What are the key points?",
+      "Which dates and numbers does it mention?",
+      "Which people or organizations does it mention?",
+    ];
+  }
   const names = [...documents]
+    .filter((document) => document.status !== "processing" && document.status !== "failed")
     .sort((a, b) => Date.parse(b.upload_timestamp) - Date.parse(a.upload_timestamp))
     .map((document) => document.filename)
     .filter((name, index, all) => all.indexOf(name) === index);
+  if (names.length === 0) return [];
   const [newest, ...others] = names;
   return [
     `What is "${newest}" about?`,
@@ -29,34 +40,20 @@ function suggestQuestions(documents: DocumentSummary[]): string[] {
   ].slice(0, 4);
 }
 
-export function EmptyState({ isAdmin, onAsk, onUpload }: EmptyStateProps) {
-  const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    listDocuments()
-      .then((data) => {
-        if (!cancelled) setDocuments(data);
-      })
-      .catch((err: Error) => {
-        if (!cancelled) setError(err.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [attempt]);
-
-  const hasNoDocuments = documents !== null && documents.length === 0;
+export function EmptyState({ isAdmin, documents, chosenDocument, onAsk, onUpload }: EmptyStateProps) {
+  const { data, error, retry } = documents;
+  const hasNoDocuments = data !== null && data.length === 0;
+  const questions = data ? suggestQuestions(data, chosenDocument) : [];
 
   let text = "Every answer shows the sources it came from.";
   if (hasNoDocuments) {
     text = isAdmin
       ? "Upload a PDF or Word file to start asking questions."
       : "No documents have been shared with you yet. Ask your admin to share one.";
+  } else if (data !== null && questions.length === 0) {
+    text = data.some((document) => document.status === "processing")
+      ? "Your documents are still being processed. Try again in a minute or two."
+      : "Your documents couldn't be processed. See the Documents page for details.";
   }
 
   return (
@@ -85,7 +82,7 @@ export function EmptyState({ isAdmin, onAsk, onUpload }: EmptyStateProps) {
         </div>
       )}
 
-      {documents === null && !error && (
+      {data === null && !error && (
         <div role="status" aria-label="Loading suggestions" className="mt-6 grid w-full gap-2 sm:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-16 animate-pulse rounded-lg bg-gray-200/70" />
@@ -93,9 +90,9 @@ export function EmptyState({ isAdmin, onAsk, onUpload }: EmptyStateProps) {
         </div>
       )}
 
-      {documents !== null && documents.length > 0 && (
+      {questions.length > 0 && (
         <ul aria-label="Suggested questions" className="mt-6 grid w-full gap-2 sm:grid-cols-2">
-          {suggestQuestions(documents).map((question) => (
+          {questions.map((question) => (
             <li key={question}>
               <button
                 type="button"

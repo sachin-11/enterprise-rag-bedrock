@@ -1,15 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownContent from "../../components/MarkdownContent";
 import { apiFetch } from "../../lib/auth";
 import { useAuth } from "../../context/AuthProvider";
 import { submitFeedback } from "../../lib/chat";
-import { ALLOWED_EXTENSIONS, isAllowedFile, syncKnowledgeBase, uploadFile } from "../../lib/documents";
+import { ALLOWED_EXTENSIONS, fileProblem, indexDocument, uploadFile } from "../../lib/documents";
 import { useChatShell } from "./ChatShell";
 import { EmptyState } from "./EmptyState";
 import type { Message, Source } from "./types";
+import { useDocuments } from "./useDocuments";
 
 interface StreamEvent {
   type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "token" | "error" | "done";
@@ -44,12 +45,13 @@ function createId(): string {
 async function* streamChatQuery(
   query: string,
   conversationId: string | undefined,
+  documentId: string | null,
   signal: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
   const response = await apiFetch("/chat/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, conversation_id: conversationId ?? null }),
+    body: JSON.stringify({ query, conversation_id: conversationId ?? null, ...(documentId && { document_id: documentId }) }),
     signal,
   });
 
@@ -96,6 +98,9 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   const router = useRouter();
   const { user } = useAuth();
   const { notifySaved } = useChatShell();
+  const pathname = usePathname();
+  // Set by "Ask about this document": questions then search only that document.
+  const chosenDocumentId = useSearchParams().get("document");
   const [messages, setMessages] = useState<Message[]>(initialMessages ?? []);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -105,6 +110,11 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   // stream finishes — see handleSend.
   const [streamingMessage, setStreamingMessage] = useState<{ content: string; sources?: Source[] } | null>(null);
   const [stage, setStage] = useState<string | null>(null);
+  const isEmpty = messages.length === 0 && !isLoading;
+  const documents = useDocuments(isEmpty || chosenDocumentId !== null, chosenDocumentId);
+  const chosenDocument = documents.data?.find((d) => d.document_id === chosenDocumentId);
+  const isChosenDocumentGone = chosenDocumentId !== null && documents.data !== null && !chosenDocument;
+  const searchedDocumentId = isChosenDocumentGone ? null : chosenDocumentId;
   const bottomRef = useRef<HTMLDivElement>(null);
   // False once the user scrolls up, so a streaming answer doesn't pull them back down.
   const followBottom = useRef(true);
@@ -138,15 +148,16 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   }, []);
 
   const indexUpload = useCallback(
-    (id: string, fileName: string) => {
-      updateUpload(id, { fileName, status: "syncing" });
-      syncKnowledgeBase()
-        .then(() => updateUpload(id, { fileName, status: "success" }))
+    (id: string, fileName: string, documentId: string) => {
+      updateUpload(id, { fileName, documentId, status: "syncing" });
+      indexDocument(documentId)
+        .then(() => updateUpload(id, { fileName, documentId, status: "success" }))
         .catch((error: Error) =>
           updateUpload(id, {
             fileName,
+            documentId,
             status: "error",
-            message: `Uploaded, but indexing failed: ${error.message}`,
+            message: `Uploaded, but it can't be searched yet. ${error.message}`,
             retryStep: "index",
           }),
         );
@@ -159,8 +170,9 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       updateUpload(id, { fileName: file.name, status: "uploading", progress: 0 });
       uploadFile(file, (progress) => updateUpload(id, { fileName: file.name, status: "uploading", progress }))
         .then((response) => {
-          if (response.duplicate) updateUpload(id, { fileName: file.name, status: "duplicate" });
-          else indexUpload(id, file.name);
+          const documentId = response.document_id;
+          if (response.duplicate) updateUpload(id, { fileName: file.name, documentId, status: "duplicate" });
+          else indexUpload(id, file.name, documentId);
         })
         .catch((error: Error) =>
           updateUpload(id, { fileName: file.name, status: "error", message: error.message, retryStep: "upload" }),
@@ -172,7 +184,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   const handleFileSelected = useCallback(
     (file: File) => {
       const id = createId();
-      const isAllowed = isAllowedFile(file);
+      const problem = fileProblem(file);
       followBottom.current = true;
       setMessages((prev) => [
         ...prev,
@@ -180,16 +192,12 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           id,
           role: "assistant",
           content: "",
-          upload: isAllowed
-            ? { fileName: file.name, status: "uploading", progress: 0 }
-            : {
-                fileName: file.name,
-                status: "error",
-                message: `Only ${ALLOWED_EXTENSIONS.join(", ")} files are supported.`,
-              },
+          upload: problem
+            ? { fileName: file.name, status: "error", message: problem }
+            : { fileName: file.name, status: "uploading", progress: 0 },
         },
       ]);
-      if (!isAllowed) return;
+      if (problem) return;
       uploadedFiles.current.set(id, file);
       startUpload(id, file);
     },
@@ -200,7 +208,8 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
     (message: Message) => {
       const file = uploadedFiles.current.get(message.id);
       if (!file) return;
-      if (message.upload?.retryStep === "index") indexUpload(message.id, file.name);
+      const documentId = message.upload?.documentId;
+      if (message.upload?.retryStep === "index" && documentId) indexUpload(message.id, file.name, documentId);
       else startUpload(message.id, file);
     },
     [indexUpload, startUpload],
@@ -235,7 +244,12 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       let notice: string | undefined;
 
       try {
-        for await (const event of streamChatQuery(query, activeConversationId.current, controller.signal)) {
+        for await (const event of streamChatQuery(
+          query,
+          activeConversationId.current,
+          searchedDocumentId,
+          controller.signal,
+        )) {
           if (event.type === "conversation" && event.conversation_id) {
             // Captured now but the actual navigation is deferred to after the
             // stream finishes (see below) — redirecting mid-stream would
@@ -302,10 +316,12 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       // already gone to another page.
       if (isDone && newConversationId && !activeConversationId.current && isMounted.current) {
         activeConversationId.current = newConversationId;
-        router.replace(`/chat/${newConversationId}`);
+        router.replace(
+          `/chat/${newConversationId}${searchedDocumentId ? `?document=${searchedDocumentId}` : ""}`,
+        );
       }
     },
-    [router, notifySaved],
+    [router, notifySaved, searchedDocumentId],
   );
 
   const handleSend = useCallback(() => {
@@ -352,6 +368,9 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
     });
   }, []);
 
+  const chooseDocument = (documentId: string | null) =>
+    router.replace(documentId ? `${pathname}?document=${encodeURIComponent(documentId)}` : pathname);
+
   return (
     <main className="flex min-h-0 flex-1 flex-col">
       <div
@@ -361,10 +380,12 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           followBottom.current = scrollHeight - scrollTop - clientHeight < 80;
         }}
       >
-        {messages.length === 0 && !isLoading ? (
+        {isEmpty ? (
           <div className="flex min-h-full items-center justify-center">
             <EmptyState
               isAdmin={user?.is_admin ?? false}
+              documents={documents}
+              chosenDocument={chosenDocument}
               onAsk={(question) => void ask(question)}
               onUpload={() => fileInputRef.current?.click()}
             />
@@ -379,6 +400,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
                 onRetry={isLoading ? undefined : handleRetry}
                 onRetryUpload={isUploadInFlight ? undefined : retryUpload}
                 onUpload={user?.is_admin && !isUploadInFlight ? () => fileInputRef.current?.click() : undefined}
+                onAskAbout={chooseDocument}
                 isAdmin={user?.is_admin ?? false}
               />
             ))}
@@ -401,6 +423,28 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       </div>
 
       <div className="border-t border-gray-200 bg-white px-4 py-4">
+        {chosenDocumentId && (
+          <div className="mx-auto mb-2 flex max-w-2xl items-center gap-2 text-xs text-gray-600">
+            <p role="status" className="min-w-0 truncate">
+              {isChosenDocumentGone ? (
+                "That document isn't available any more, so all your documents are searched."
+              ) : (
+                <>
+                  Searching only{" "}
+                  <span className="font-medium text-gray-900">{chosenDocument?.filename ?? "the chosen document"}</span>
+                  {chosenDocument?.status === "processing" && " (still processing)"}
+                </>
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={() => chooseDocument(null)}
+              className="shrink-0 rounded px-1.5 py-0.5 font-medium text-blue-600 hover:bg-blue-50"
+            >
+              {isChosenDocumentGone ? "OK" : "Search all documents"}
+            </button>
+          </div>
+        )}
         <div className="mx-auto flex max-w-2xl items-end gap-2">
           {user?.is_admin && (
             <>
@@ -486,7 +530,16 @@ function Avatar({ role, isError }: { role: Message["role"]; isError?: boolean })
 const SMALL_BUTTON =
   "mt-2 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50";
 
-function UploadCard({ upload, onRetry }: { upload: NonNullable<Message["upload"]>; onRetry?: () => void }) {
+function UploadCard({
+  upload,
+  onRetry,
+  onAskAbout,
+}: {
+  upload: NonNullable<Message["upload"]>;
+  onRetry?: () => void;
+  onAskAbout?: (documentId: string) => void;
+}) {
+  const { documentId } = upload;
   return (
     <div className="flex items-start gap-3">
       <Avatar role="assistant" isError={upload.status === "error"} />
@@ -508,16 +561,22 @@ function UploadCard({ upload, onRetry }: { upload: NonNullable<Message["upload"]
         {upload.status === "syncing" && (
           <div className="mt-2 flex items-center gap-2">
             <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-blue-300 border-t-blue-600" />
-            <p className="text-xs text-blue-600">Indexing into knowledge base… this can take a minute or two.</p>
+            <p className="text-xs text-blue-600">Processing… this can take a minute or two.</p>
           </div>
         )}
 
         {upload.status === "success" && (
-          <p className="mt-1 text-xs text-green-600">Indexed — you can now ask questions about this document.</p>
+          <p className="mt-1 text-xs text-green-600">Ready. You can now ask questions about this document.</p>
         )}
 
         {upload.status === "duplicate" && (
-          <p className="mt-1 text-xs text-gray-500">Already uploaded — this exact file is already indexed.</p>
+          <p className="mt-1 text-xs text-gray-500">This exact file was uploaded before, so it wasn&apos;t added again.</p>
+        )}
+
+        {(upload.status === "success" || upload.status === "duplicate") && documentId && onAskAbout && (
+          <button type="button" onClick={() => onAskAbout(documentId)} className={SMALL_BUTTON}>
+            Ask about this document
+          </button>
         )}
 
         {upload.status === "error" && (
@@ -525,7 +584,7 @@ function UploadCard({ upload, onRetry }: { upload: NonNullable<Message["upload"]
             <p className="mt-1 text-xs text-red-600">{upload.message ?? "Something went wrong."}</p>
             {upload.retryStep && onRetry && (
               <button type="button" onClick={onRetry} className={SMALL_BUTTON}>
-                {upload.retryStep === "index" ? "Retry indexing" : "Retry upload"}
+                {upload.retryStep === "index" ? "Try processing again" : "Retry upload"}
               </button>
             )}
           </>
@@ -541,6 +600,7 @@ function ChatBubble({
   onRetry,
   onRetryUpload,
   onUpload,
+  onAskAbout,
   isAdmin,
 }: {
   message: Message;
@@ -548,10 +608,17 @@ function ChatBubble({
   onRetry?: (message: Message) => void;
   onRetryUpload?: (message: Message) => void;
   onUpload?: () => void;
+  onAskAbout?: (documentId: string) => void;
   isAdmin?: boolean;
 }) {
   if (message.upload) {
-    return <UploadCard upload={message.upload} onRetry={onRetryUpload && (() => onRetryUpload(message))} />;
+    return (
+      <UploadCard
+        upload={message.upload}
+        onRetry={onRetryUpload && (() => onRetryUpload(message))}
+        onAskAbout={onAskAbout}
+      />
+    );
   }
 
   const isUser = message.role === "user";

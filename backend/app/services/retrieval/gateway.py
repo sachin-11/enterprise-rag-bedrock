@@ -13,6 +13,7 @@ def retrieve_authorized_evidence(
     kb_id: str,
     context: RequestContext,
     top_k: int = 20,
+    document_key: str | None = None,
 ) -> list[KBRetrievalResult]:
     """Retrieve managed KB chunks and enforce current document access."""
     candidates = retrieve_from_kb(
@@ -22,6 +23,7 @@ def retrieve_authorized_evidence(
         context.user_id,
         context.is_admin,
         top_k,
+        document_key,
     )
     candidates = filter_authorized_results(candidates, context)
     return filter_current_document_acl(candidates, context)

@@ -10,11 +10,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from urllib.parse import quote
 
 from botocore.exceptions import BotoCoreError, ClientError
 from langsmith import traceable
 
 from app.core.aws_clients import get_bedrock_agent_client, get_bedrock_agent_runtime_client
+from app.core.config import settings
 
 TERMINAL_STATUSES = {"COMPLETE", "FAILED"}
 DEFAULT_POLL_INTERVAL_SECONDS = 5.0
@@ -22,6 +24,8 @@ DEFAULT_TIMEOUT_SECONDS = 300.0
 TENANT_ID_METADATA_KEY = "tenant_id"
 UPLOADED_BY_METADATA_KEY = "uploaded_by"
 SHARED_WITH_METADATA_KEY = "shared_with"
+# Set by Bedrock on every chunk.
+SOURCE_URI_METADATA_KEY = "_source_uri"
 
 
 @dataclass
@@ -82,23 +86,31 @@ def sync_knowledge_base(
     client = get_bedrock_agent_client()
     resolved_data_source_id = _resolve_data_source_id(kb_id, data_source_id)
 
-    try:
-        start_response = client.start_ingestion_job(
-            knowledgeBaseId=kb_id,
-            dataSourceId=resolved_data_source_id,
-        )
-    except ClientError as exc:
-        raise BedrockKBError(
-            f"Failed to start ingestion job for knowledge base '{kb_id}': {_client_error_message(exc)}"
-        ) from exc
-    except BotoCoreError as exc:
-        raise BedrockKBError(f"Failed to reach AWS while starting ingestion for '{kb_id}': {exc}") from exc
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            start_response = client.start_ingestion_job(
+                knowledgeBaseId=kb_id,
+                dataSourceId=resolved_data_source_id,
+            )
+            break
+        except ClientError as exc:
+            # Only one job can run at a time, and the running one may have
+            # started before this caller's file was stored. Wait, then run ours.
+            is_busy = exc.response.get("Error", {}).get("Code") == "ConflictException"
+            if is_busy and time.monotonic() < deadline:
+                time.sleep(poll_interval_seconds)
+                continue
+            raise BedrockKBError(
+                f"Failed to start ingestion job for knowledge base '{kb_id}': {_client_error_message(exc)}"
+            ) from exc
+        except BotoCoreError as exc:
+            raise BedrockKBError(f"Failed to reach AWS while starting ingestion for '{kb_id}': {exc}") from exc
 
     job = start_response["ingestionJob"]
     job_id = job["ingestionJobId"]
     status = job["status"]
 
-    deadline = time.monotonic() + timeout_seconds
     while status not in TERMINAL_STATUSES:
         if time.monotonic() >= deadline:
             raise BedrockKBError(
@@ -170,6 +182,41 @@ def get_kb_status(kb_id: str, data_source_id: Optional[str] = None) -> dict[str,
     }
 
 
+def get_document_statuses(kb_id: str) -> dict[str, str]:
+    """Bedrock's indexing status of every file in kb_id, by s3:// URI.
+
+    Covers all tenants: callers must look up only their own files.
+    """
+    try:
+        client = get_bedrock_agent_client()
+        request = {"knowledgeBaseId": kb_id, "dataSourceId": _resolve_data_source_id(kb_id), "maxResults": 100}
+        statuses: dict[str, str] = {}
+        while True:
+            response = client.list_knowledge_base_documents(**request)
+            for detail in response.get("documentDetails", []):
+                uri = detail.get("identifier", {}).get("s3", {}).get("uri")
+                if uri:
+                    statuses[uri] = detail["status"]
+            if not response.get("nextToken"):
+                return statuses
+            request["nextToken"] = response["nextToken"]
+    except ClientError as exc:
+        raise BedrockKBError(f"Failed to list documents of '{kb_id}': {_client_error_message(exc)}") from exc
+    except BotoCoreError as exc:
+        raise BedrockKBError(f"Failed to reach AWS while listing documents of '{kb_id}': {exc}") from exc
+
+
+def _only_document(access_filter: dict, document_key: str) -> dict:
+    """Narrows access_filter to one S3 object; never widens it."""
+    # The managed store supports equals but not startsWith, so this must be
+    # the exact URL Bedrock stores, with the key percent-encoded.
+    uri = f"https://{settings.s3_bucket_name}.s3.amazonaws.com/{quote(document_key)}"
+    # Joins an existing andAll instead of wrapping it: Bedrock rejects filters
+    # nested more than two levels deep, and a member's filter already has two.
+    required = access_filter.get("andAll", [access_filter])
+    return {"andAll": [*required, {"equals": {"key": SOURCE_URI_METADATA_KEY, "value": uri}}]}
+
+
 def _build_retrieval_filter(tenant_id: str, user_id: str, is_admin: bool) -> dict:
     tenant_filter = {"equals": {"key": TENANT_ID_METADATA_KEY, "value": tenant_id}}
     if is_admin:
@@ -205,6 +252,7 @@ def retrieve_from_kb(
     user_id: str,
     is_admin: bool,
     top_k: int = 20,
+    document_key: Optional[str] = None,
 ) -> list[KBRetrievalResult]:
     """Query kb_id's managed vector store, scoped to tenant_id and, for
     non-admins, to documents they uploaded or that were explicitly shared
@@ -219,7 +267,11 @@ def retrieve_from_kb(
     which is the fail-safe direction (under-retrieval, never cross-tenant
     leakage). The uploaded_by/shared_with clause is the equivalent boundary
     for per-document sharing within a tenant — same fail-safe direction.
+
+    document_key (an S3 key) limits the search to that one document. It is
+    added to the clauses above, so it can't give access to anything.
     """
+    access_filter = _build_retrieval_filter(tenant_id, user_id, is_admin)
     client = get_bedrock_agent_runtime_client()
     try:
         response = client.retrieve(
@@ -231,7 +283,7 @@ def retrieve_from_kb(
             retrievalConfiguration={
                 "managedSearchConfiguration": {
                     "numberOfResults": top_k,
-                    "filter": _build_retrieval_filter(tenant_id, user_id, is_admin),
+                    "filter": _only_document(access_filter, document_key) if document_key else access_filter,
                 }
             },
         )

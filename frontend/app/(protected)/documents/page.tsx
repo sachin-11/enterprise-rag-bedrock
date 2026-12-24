@@ -2,24 +2,20 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorState } from "../../components/ErrorState";
 import { useAuth } from "../../context/AuthProvider";
-import { getOrgMembers, type OrgMember } from "../../lib/admin";
 import {
   deleteDocument,
-  getDocumentShares,
   listDocuments,
   syncKnowledgeBase,
-  updateDocumentShares,
+  type DocumentStatus,
   type DocumentSummary,
 } from "../../lib/documents";
+import { formatDate } from "../../lib/format";
+import { SharePanel } from "./SharePanel";
 
-type RowState = "idle" | "confirming" | "deleting" | "error";
-type ShareRowState = "idle" | "loading" | "saving" | "error";
-
-// Keeps the loading skeleton visible for at least this long so it doesn't
-// flash by unnoticed when the list resolves quickly.
-const MIN_LOADING_MS = 400;
+const REFRESH_MS = 5000;
 
 export default function DocumentsPage() {
   const { user } = useAuth();
@@ -27,169 +23,119 @@ export default function DocumentsPage() {
 
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<DocumentSummary | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Sharing panel: only one document's panel is open at a time. Org members
-  // are fetched lazily on first open and cached across rows.
-  const [openShareId, setOpenShareId] = useState<string | null>(null);
-  const [orgMembers, setOrgMembers] = useState<OrgMember[] | null>(null);
-  const [shareSelections, setShareSelections] = useState<Record<string, string[]>>({});
-  const [shareRowStates, setShareRowStates] = useState<Record<string, ShareRowState>>({});
-  const [shareRowErrors, setShareRowErrors] = useState<Record<string, string>>({});
-
-  const load = useCallback(() => {
-    setLoadError(null);
-    setDocuments(null);
-    const startedAt = Date.now();
-
-    listDocuments()
-      .then(async (docs) => {
-        const remaining = MIN_LOADING_MS - (Date.now() - startedAt);
-        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
-        setDocuments(docs);
-      })
-      .catch((error: Error) => setLoadError(error.message));
+  // Only the newest request may update the list; an older one could bring back a deleted document.
+  const latestRequestId = useRef(0);
+  const load = useCallback(async () => {
+    const requestId = ++latestRequestId.current;
+    try {
+      const data = await listDocuments();
+      if (latestRequestId.current !== requestId) return;
+      setDocuments(data);
+      setLoadError(null);
+    } catch (error) {
+      if (latestRequestId.current === requestId) setLoadError((error as Error).message);
+    }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
-  const setRowState = (id: string, state: RowState) => setRowStates((prev) => ({ ...prev, [id]: state }));
+  // Follow documents that are being processed until they are ready or have failed.
+  const isProcessing = documents?.some((document) => document.status === "processing") ?? false;
+  useEffect(() => {
+    if (!isProcessing) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [isProcessing, load]);
 
-  const requestDelete = (id: string) => setRowState(id, "confirming");
-  const cancelDelete = (id: string) => setRowState(id, "idle");
+  // Search only learns about new, shared and deleted documents from a sync, which can take minutes.
+  const sync = useCallback(async () => {
+    setIsSyncing(true);
+    setSyncError(null);
+    try {
+      await syncKnowledgeBase();
+    } catch (error) {
+      setSyncError((error as Error).message);
+    } finally {
+      setIsSyncing(false);
+      void load();
+    }
+  }, [load]);
 
-  // Guards against a double-click (or a fast repeat click before React
-  // re-renders) firing two DELETE requests for the same row — a ref is used
-  // instead of rowStates because it's read/written synchronously, unlike state.
-  const deletesInFlight = useRef<Set<string>>(new Set());
+  const handleDelete = async (documentId: string) => {
+    await deleteDocument(documentId);
+    setDocuments((prev) => prev && prev.filter((d) => d.document_id !== documentId));
+    // Chat can't use the document any more; the sync only clears what is left in the search index.
+    void sync();
+  };
 
-  const confirmDelete = useCallback((documentId: string) => {
-    if (deletesInFlight.current.has(documentId)) return;
-    deletesInFlight.current.add(documentId);
-
-    setRowState(documentId, "deleting");
-    setRowErrors((prev) => {
-      const next = { ...prev };
-      delete next[documentId];
-      return next;
-    });
-
-    deleteDocument(documentId)
-      .then(() => {
-        // The file is already gone from S3 at this point — that's the part
-        // the user is waiting on, so drop the row now instead of blocking
-        // on a full KB resync (which can take a couple of minutes).
-        setDocuments((prev) => (prev ? prev.filter((doc) => doc.document_id !== documentId) : prev));
-        deletesInFlight.current.delete(documentId);
-
-        // Re-sync in the background so retrieval catches up; nothing left in
-        // the UI needs to reflect this, so just log if it fails.
-        syncKnowledgeBase().catch((error: Error) => {
-          console.error(`Background KB sync failed after deleting document ${documentId}:`, error);
-        });
-      })
-      .catch((error: Error) => {
-        setRowState(documentId, "error");
-        setRowErrors((prev) => ({ ...prev, [documentId]: error.message }));
-        deletesInFlight.current.delete(documentId);
-      });
-  }, []);
-
-  const openShare = useCallback(
-    (documentId: string) => {
-      setOpenShareId(documentId);
-      // Forget the old selection: saving it after a failed load would remove people's access.
-      setShareSelections((prev) => {
-        const next = { ...prev };
-        delete next[documentId];
-        return next;
-      });
-      setShareRowStates((prev) => ({ ...prev, [documentId]: "loading" }));
-      setShareRowErrors((prev) => {
-        const next = { ...prev };
-        delete next[documentId];
-        return next;
-      });
-
-      const membersPromise = orgMembers ? Promise.resolve(orgMembers) : getOrgMembers();
-      Promise.all([membersPromise, getDocumentShares(documentId)])
-        .then(([members, sharing]) => {
-          setOrgMembers(members);
-          setShareSelections((prev) => ({ ...prev, [documentId]: sharing.shared_with }));
-          setShareRowStates((prev) => ({ ...prev, [documentId]: "idle" }));
-        })
-        .catch((error: Error) => {
-          setShareRowStates((prev) => ({ ...prev, [documentId]: "error" }));
-          setShareRowErrors((prev) => ({ ...prev, [documentId]: error.message }));
-        });
-    },
-    [orgMembers],
-  );
-
-  const toggleShare = useCallback(
-    (documentId: string) => {
-      if (openShareId === documentId) {
-        setOpenShareId(null);
-        return;
-      }
-
-      openShare(documentId);
-    },
-    [openShareId, openShare],
-  );
-
-  const toggleShareMember = useCallback((documentId: string, sub: string) => {
-    setShareSelections((prev) => {
-      const current = prev[documentId] ?? [];
-      const next = current.includes(sub) ? current.filter((id) => id !== sub) : [...current, sub];
-      return { ...prev, [documentId]: next };
-    });
-  }, []);
-
-  const saveShares = useCallback((documentId: string) => {
-    const selection = shareSelections[documentId] ?? [];
-    setShareRowStates((prev) => ({ ...prev, [documentId]: "saving" }));
-
-    updateDocumentShares(documentId, selection)
-      .then(() => {
-        setShareRowStates((prev) => ({ ...prev, [documentId]: "idle" }));
-        setOpenShareId(null);
-        // Sharing only takes effect in retrieval after the KB re-syncs —
-        // same fire-and-forget pattern as the delete flow below.
-        syncKnowledgeBase().catch((error: Error) => {
-          console.error(`Background KB sync failed after updating sharing for ${documentId}:`, error);
-        });
-      })
-      .catch((error: Error) => {
-        setShareRowStates((prev) => ({ ...prev, [documentId]: "error" }));
-        setShareRowErrors((prev) => ({ ...prev, [documentId]: error.message }));
-      });
-  }, [shareSelections]);
+  const query = search.trim().toLowerCase();
+  const shown = documents?.filter((d) => d.filename.toLowerCase().includes(query)) ?? [];
+  const hasDocuments = documents !== null && documents.length > 0;
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 py-16">
-      <div className="w-full max-w-2xl">
-        <h1 className="mb-1 text-xl font-semibold text-gray-900">Your documents</h1>
-        <p className="mb-6 text-sm text-gray-500">Documents indexed into your knowledge base.</p>
+    <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-10 sm:px-6">
+      <div className="w-full max-w-3xl">
+        <div className="mb-6 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-semibold text-gray-900">Documents</h1>
+            <p className="mt-1 text-sm text-gray-600">
+              {isAdmin ? "Everything uploaded to your workspace." : "Documents shared with you."}
+            </p>
+          </div>
+          {isAdmin && hasDocuments && (
+            <Link
+              href="/upload"
+              className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
+            >
+              Upload
+            </Link>
+          )}
+        </div>
 
         {loadError && (
-          <ErrorState title="Couldn't load documents" message={loadError} onRetry={load} />
+          <div className="mb-4">
+            <ErrorState
+              title={documents === null ? "Couldn't load documents" : "Couldn't refresh the list"}
+              message={loadError}
+              onRetry={() => {
+                setLoadError(null);
+                void load();
+              }}
+            />
+          </div>
+        )}
+
+        {syncError && (
+          <div className="mb-4">
+            <ErrorState
+              title="Your change is saved, but search isn't up to date"
+              message={syncError}
+              onRetry={() => void sync()}
+            />
+          </div>
         )}
 
         {documents === null && !loadError && (
-          <div className="space-y-2">
+          <div role="status" aria-label="Loading documents" className="space-y-2">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-14 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
+              <div key={i} className="h-16 animate-pulse rounded-lg border border-gray-200 bg-gray-100" />
             ))}
           </div>
         )}
 
-        {documents !== null && documents.length === 0 && (
+        {documents !== null && !hasDocuments && (
           <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
-            <p className="text-sm text-gray-500">
+            <p className="text-sm text-gray-600">
               {isAdmin ? "No documents uploaded yet." : "No documents have been shared with you yet. Ask your admin."}
             </p>
             {isAdmin && (
@@ -203,151 +149,154 @@ export default function DocumentsPage() {
           </div>
         )}
 
-        {documents !== null && documents.length > 0 && (
-          <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white shadow-sm">
-            {documents.map((doc) => {
-              const rowState = rowStates[doc.document_id] ?? "idle";
-              const shareState = shareRowStates[doc.document_id] ?? "idle";
-              const isShareOpen = openShareId === doc.document_id;
-              return (
-                <li key={doc.document_id} className="px-4 py-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-gray-900">{doc.filename}</p>
-                      <p className="mt-0.5 text-xs text-gray-500">
-                        {new Date(doc.upload_timestamp).toLocaleString()} · {doc.status}
-                      </p>
-                      {rowState === "error" && (
-                        <p className="mt-1 text-xs text-red-600">{rowErrors[doc.document_id]}</p>
-                      )}
-                    </div>
-
-                    {isAdmin && (
-                      <div className="flex shrink-0 items-center gap-2">
-                        {rowState === "idle" && (
-                          <>
-                            <button
-                              onClick={() => toggleShare(doc.document_id)}
-                              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
-                                isShareOpen
-                                  ? "border-blue-300 bg-blue-50 text-blue-700"
-                                  : "border-gray-300 text-gray-600 hover:bg-gray-50"
-                              }`}
-                            >
-                              Share
-                            </button>
-                            <button
-                              onClick={() => requestDelete(doc.document_id)}
-                              className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-
-                        {rowState === "confirming" && (
-                          <>
-                            <span className="text-xs text-gray-500">Delete?</span>
-                            <button
-                              onClick={() => confirmDelete(doc.document_id)}
-                              className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              onClick={() => cancelDelete(doc.document_id)}
-                              className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50"
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        )}
-
-                        {rowState === "deleting" && (
-                          <span className="flex items-center gap-1.5 text-xs text-gray-500">
-                            <span className="h-3 w-3 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" />
-                            Deleting…
-                          </span>
-                        )}
-
-                        {rowState === "error" && (
-                          <button
-                            onClick={() => confirmDelete(doc.document_id)}
-                            className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700"
-                          >
-                            Retry delete
-                          </button>
-                        )}
-                      </div>
+        {hasDocuments && (
+          <>
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Search documents by name"
+              placeholder="Search by name"
+              className="mb-3 w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 shadow-sm placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+            {shown.length === 0 ? (
+              <p role="status" className="py-8 text-center text-sm text-gray-600">
+                No document name contains “{search.trim()}”.
+              </p>
+            ) : (
+              <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white shadow-sm">
+                {shown.map((doc) => (
+                  <li key={doc.document_id} className="px-4 py-3">
+                    <DocumentRow
+                      document={doc}
+                      isAdmin={isAdmin}
+                      isSyncing={isSyncing}
+                      isSharing={sharingId === doc.document_id}
+                      onShare={() => setSharingId((id) => (id === doc.document_id ? null : doc.document_id))}
+                      onDelete={() => setDeleting(doc)}
+                      onRetry={() => void sync()}
+                    />
+                    {sharingId === doc.document_id && (
+                      <SharePanel
+                        documentId={doc.document_id}
+                        onSaved={() => {
+                          setSharingId(null);
+                          void sync();
+                        }}
+                        onClose={() => setSharingId(null)}
+                      />
                     )}
-                  </div>
-
-                  {isAdmin && isShareOpen && (
-                    <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-3">
-                      {shareState === "loading" && <div className="h-16 animate-pulse rounded bg-gray-100" />}
-
-                      {shareState === "error" && (
-                        <div role="alert" className="mb-2 text-xs text-red-600">
-                          <p>{shareRowErrors[doc.document_id]}</p>
-                          {!shareSelections[doc.document_id] && (
-                            <button
-                              type="button"
-                              onClick={() => openShare(doc.document_id)}
-                              className="mt-1 font-medium text-red-700 underline"
-                            >
-                              Try again
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {shareState !== "loading" && orgMembers && shareSelections[doc.document_id] && (
-                        <>
-                          <p className="mb-2 text-xs font-medium text-gray-700">Share with:</p>
-                          {orgMembers.filter((member) => !member.is_self).length === 0 ? (
-                            <p className="text-xs text-gray-500">No other members in your org yet.</p>
-                          ) : (
-                            <div className="space-y-1.5">
-                              {orgMembers
-                                .filter((member) => !member.is_self)
-                                .map((member) => (
-                                  <label key={member.sub} className="flex items-center gap-2 text-xs text-gray-700">
-                                    <input
-                                      type="checkbox"
-                                      checked={(shareSelections[doc.document_id] ?? []).includes(member.sub)}
-                                      onChange={() => toggleShareMember(doc.document_id, member.sub)}
-                                      className="h-3.5 w-3.5 rounded border-gray-300"
-                                    />
-                                    {member.email}
-                                  </label>
-                                ))}
-                            </div>
-                          )}
-                          <div className="mt-3 flex items-center gap-2">
-                            <button
-                              onClick={() => saveShares(doc.document_id)}
-                              disabled={shareState === "saving"}
-                              className="rounded-md bg-gradient-to-br from-blue-600 to-indigo-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-all hover:shadow-md disabled:opacity-60"
-                            >
-                              {shareState === "saving" ? "Saving…" : "Save"}
-                            </button>
-                            <button
-                              onClick={() => setOpenShareId(null)}
-                              className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-white"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
       </div>
+
+      {deleting && (
+        <ConfirmDialog
+          title="Delete this document?"
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          onConfirm={() => handleDelete(deleting.document_id)}
+          onClose={() => setDeleting(null)}
+        >
+          “{deleting.filename}” will be deleted for everyone in your workspace. New answers won&apos;t use it. This
+          can&apos;t be undone.
+        </ConfirmDialog>
+      )}
     </main>
   );
+}
+
+const ROW_BUTTON =
+  "rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50";
+
+interface DocumentRowProps {
+  document: DocumentSummary;
+  isAdmin: boolean;
+  isSyncing: boolean;
+  isSharing: boolean;
+  onShare: () => void;
+  onDelete: () => void;
+  onRetry: () => void;
+}
+
+function DocumentRow({ document: doc, isAdmin, isSyncing, isSharing, onShare, onDelete, onRetry }: DocumentRowProps) {
+  // A running sync also picks up documents that failed before.
+  const status = doc.status === "failed" && isSyncing ? "processing" : doc.status;
+  const canAsk = status === "ready" || status === "uploaded";
+
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p title={doc.filename} className="truncate text-sm font-medium text-gray-900">
+          {doc.filename}
+        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+          <StatusBadge status={status} />
+          <time dateTime={doc.upload_timestamp} title={new Date(doc.upload_timestamp).toLocaleString()}>
+            {formatDate(doc.upload_timestamp)}
+          </time>
+        </div>
+        {status === "failed" && (
+          <p className="mt-1 text-xs text-red-700">
+            This file can&apos;t be searched. {isAdmin ? "Try again, or upload it once more." : "Ask your admin to check it."}
+          </p>
+        )}
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {canAsk && (
+          <Link
+            href={`/chat?document=${encodeURIComponent(doc.document_id)}`}
+            aria-label={`Ask about ${doc.filename}`}
+            className="rounded-md border border-blue-600 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50"
+          >
+            Ask about this document
+          </Link>
+        )}
+        {isAdmin && (
+          <>
+            {status === "failed" && (
+              <button type="button" onClick={onRetry} aria-label={`Try processing ${doc.filename} again`} className={ROW_BUTTON}>
+                Try again
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onShare}
+              aria-expanded={isSharing}
+              aria-label={`Share ${doc.filename}`}
+              className={ROW_BUTTON}
+            >
+              Share
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              aria-label={`Delete ${doc.filename}`}
+              className={`${ROW_BUTTON} hover:border-red-300 hover:bg-red-50 hover:text-red-700`}
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const STATUS_BADGES: Partial<Record<DocumentStatus, { label: string; className: string }>> = {
+  ready: { label: "Ready", className: "bg-green-100 text-green-800" },
+  processing: { label: "Processing", className: "bg-blue-100 text-blue-800" },
+  failed: { label: "Failed", className: "bg-red-100 text-red-800" },
+};
+
+/** Nothing for "uploaded": the server couldn't tell whether the document can be searched. */
+function StatusBadge({ status }: { status: DocumentStatus }) {
+  const badge = STATUS_BADGES[status];
+  if (!badge) return null;
+  return <span className={`rounded-full px-2 py-0.5 font-medium ${badge.className}`}>{badge.label}</span>;
 }
