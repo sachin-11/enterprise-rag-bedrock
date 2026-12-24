@@ -122,6 +122,20 @@ Setup: create a project token for the production environment in Railway (Project
 Settings → Tokens), then run `gh secret set RAILWAY_TOKEN`. Without the secret the
 job skips the deploy with a warning.
 
+### AWS permissions
+
+The deployed backend runs as its own IAM user, which can make only the calls the
+app needs, on its own resources. Create or update it with admin credentials:
+
+```bash
+python -m scripts.create_app_iam_user enterprise-rag-app --deny-prefix <folder>
+```
+
+The script reads resource names from `.env`, so they must match the deployed
+values, including `SES_SENDER_EMAIL`. Use `--deny-prefix` for each folder in the
+documents bucket that belongs to another project. Changes can take a few minutes
+to apply.
+
 ## Environment variables (`backend/.env`)
 
 | Variable | Purpose |
