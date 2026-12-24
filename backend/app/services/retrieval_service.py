@@ -53,6 +53,11 @@ class RetrievalResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+# Reranking normally takes under a second. The SDK's own defaults are a 300 s
+# timeout and two retries that can each sleep up to 60 s, all while the user waits.
+RERANK_TIMEOUT_SECONDS = 3
+
+
 @lru_cache
 def _get_cohere_client() -> cohere.Client:
     return cohere.Client(api_key=settings.cohere_api_key)
@@ -223,7 +228,7 @@ def rerank_with_cohere(
     KBRetrievalResult (Bedrock KB, see bedrock_kb_service.py) qualify.
 
     Falls back to the first `top_n` candidates in their existing order if
-    the Cohere call fails, so a reranker outage degrades quality rather
+    the Cohere call fails or is too slow, so a reranker outage degrades quality rather
     than breaking retrieval entirely.
     """
     if not candidates:
@@ -236,6 +241,7 @@ def rerank_with_cohere(
             query=query,
             documents=[c.text for c in candidates],
             top_n=min(top_n, len(candidates)),
+            request_options={"timeout_in_seconds": RERANK_TIMEOUT_SECONDS, "max_retries": 0},
         )
     except Exception as exc:  # Cohere SDK / network errors: degrade, don't break retrieval.
         logger.warning("Cohere rerank failed, falling back to fusion order: %s", exc)
