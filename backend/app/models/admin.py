@@ -91,6 +91,23 @@ class WatchdogStatsResponse(BaseModel):
     emails_sent_count: int
 
 
+class FlaggedAnswerRow(BaseModel):
+    question: str
+    issues: list[str]
+    start_time: datetime
+    langsmith_url: str
+
+
+class LiveQualityResponse(BaseModel):
+    # Rates are None until something has been scored, which is not the same as 0.
+    sample_rate: float
+    scored_count: int
+    grounded_rate: float | None
+    relevant_rate: float | None
+    answered_rate: float | None
+    flagged: list[FlaggedAnswerRow]
+
+
 class EvalRunSummary(BaseModel):
     # None means not scored, which is not the same as a score of 0.
     run_id: str

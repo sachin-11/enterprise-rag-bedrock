@@ -10,6 +10,7 @@ Cognito operations, not LangSmith ones — this module doesn't duplicate them.
 from __future__ import annotations
 
 import bisect
+import json
 import statistics
 import uuid
 from collections import defaultdict
@@ -24,12 +25,15 @@ from app.core.config import settings
 from app.models.admin import (
     ErrorRow,
     FeedbackTrendPoint,
+    FlaggedAnswerRow,
     KnowledgeGapRow,
     LatencyBucketRow,
+    LiveQualityResponse,
     OrgStatsResponse,
     WatchdogStatsResponse,
 )
 from app.services import audit_service
+from app.services.online_eval_service import GROUNDED_KEY, ANSWERED_KEY, RELEVANT_KEY, SAMPLED_TAG
 from app.services.feedback_service import FEEDBACK_KEY
 
 PIPELINE_RUN_NAME = "chat_query_pipeline"
@@ -373,6 +377,63 @@ def get_knowledge_gaps(tenant_id: str, days: int = 30, limit: int = 20) -> list[
         KnowledgeGapRow(query=entry["query"], occurrence_count=entry["count"], last_asked=entry["last_asked"])
         for entry in ranked[:limit]
     ]
+
+
+def get_live_quality(tenant_id: str, days: int = 7, flagged_limit: int = 10) -> LiveQualityResponse:
+    """Scores that online_eval_service attached to a sample of live answers."""
+    client = _langsmith_client()
+    rows = islice(
+        client.list_runs(
+            project_name=settings.langsmith_project,
+            filter=_tenant_filter(tenant_id),
+            start_time=datetime.now(timezone.utc) - timedelta(days=days),
+            select=["id", "start_time", "extra", "inputs", "app_path"],
+        ),
+        MAX_RUNS_PER_QUERY,
+    )
+    sampled = {str(row.id): row for row in rows if ((row.extra or {}).get("metadata") or {}).get(SAMPLED_TAG)}
+
+    scores: dict[str, dict[str, bool]] = defaultdict(dict)
+    unsupported: dict[str, list[str]] = {}
+    run_ids = list(sampled)
+    for start in range(0, len(run_ids), LANGSMITH_PAGE_SIZE):
+        for entry in client.list_feedback(
+            run_ids=run_ids[start : start + LANGSMITH_PAGE_SIZE],
+            feedback_key=[GROUNDED_KEY, RELEVANT_KEY, ANSWERED_KEY],
+        ):
+            scores[str(entry.run_id)][entry.key] = bool(entry.score)
+            if entry.key == GROUNDED_KEY and entry.comment:
+                unsupported[str(entry.run_id)] = json.loads(entry.comment)
+
+    def rate(key: str) -> float | None:
+        values = [s[key] for s in scores.values() if key in s]
+        return sum(values) / len(values) if values else None
+
+    flagged = []
+    for run_id, score in scores.items():
+        issues = [f"Not supported by the documents: {claim}" for claim in unsupported.get(run_id, [])]
+        if score.get(RELEVANT_KEY) is False:
+            issues.append("Does not address the question")
+        if issues:
+            row = sampled[run_id]
+            flagged.append(
+                FlaggedAnswerRow(
+                    question=(row.inputs or {}).get("query", ""),
+                    issues=issues,
+                    start_time=row.start_time,
+                    langsmith_url=f"{LANGSMITH_APP_BASE_URL}{row.app_path or ''}",
+                )
+            )
+    flagged.sort(key=lambda item: item.start_time, reverse=True)
+
+    return LiveQualityResponse(
+        sample_rate=settings.online_eval_sample_rate,
+        scored_count=len(scores),
+        grounded_rate=rate(GROUNDED_KEY),
+        relevant_rate=rate(RELEVANT_KEY),
+        answered_rate=rate(ANSWERED_KEY),
+        flagged=flagged[:flagged_limit],
+    )
 
 
 def get_retry_inputs(tenant_id: str, run_id: str) -> dict:

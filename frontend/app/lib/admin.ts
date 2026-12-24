@@ -97,6 +97,22 @@ export interface EvalResult {
   latest_rows: EvalQuestionRow[];
 }
 
+export interface FlaggedAnswerRow {
+  question: string;
+  issues: string[];
+  start_time: string;
+  langsmith_url: string;
+}
+
+export interface LiveQuality {
+  sample_rate: number;
+  scored_count: number;
+  grounded_rate: number | null;
+  relevant_rate: number | null;
+  answered_rate: number | null;
+  flagged: FlaggedAnswerRow[];
+}
+
 export interface FeedbackTrendPoint {
   week_start: string;
   week_end: string;
@@ -190,6 +206,14 @@ export async function getKnowledgeGaps(days = 30, limit = 20): Promise<Knowledge
   }
   const body = (await response.json()) as { gaps: KnowledgeGapRow[] };
   return body.gaps;
+}
+
+export async function getLiveQuality(days = 7): Promise<LiveQuality> {
+  const response = await apiFetch(`/admin/live-quality?days=${days}`);
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to load live answer quality (${response.status}).`));
+  }
+  return (await response.json()) as LiveQuality;
 }
 
 export async function getWatchdogStats(days = 30): Promise<WatchdogStats> {
