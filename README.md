@@ -114,9 +114,14 @@ Vercel deploys the frontend on every merge to `main`. The `deploy` job in
 `backend/` differs from the commit that is live. It then waits until `/health`
 reports the new commit.
 
-`backend/railway.json` makes Railway send traffic to a new server only after
-`/health` answers, and gives the old one 90 seconds to finish open requests. If
-the new server never becomes healthy, the old one keeps running.
+These Railway service settings avoid downtime during a deploy. Railway does not
+read a `railway.json` for this service, so they are set on the service itself:
+
+| Setting | Value | Effect |
+|---|---|---|
+| Healthcheck path / timeout | `/health` / 120 s | A new server gets traffic only after it answers. If it never does, the old one keeps running |
+| Overlap | 10 s | The old server keeps serving while traffic moves |
+| Draining | 90 s | The old server can finish open chat answers |
 
 Setup: create a project token for the production environment in Railway (Project
 Settings → Tokens), then run `gh secret set RAILWAY_TOKEN`. Without the secret the
