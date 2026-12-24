@@ -355,7 +355,7 @@ bhi 0.03–0.10 score deta hai. Dev set par 0.01 chuna, alag holdout par check k
   security (13) aur router (34) suites. Detail: `INTERVIEW_PREP.md` section 11.
 - **Online:** 👍/👎 feedback LangSmith run pe attach hota hai; weekly
   feedback-rate trend; aur **knowledge gaps** panel — jin queries pe
-  `source_count = 0` aaya (KB mein us topic pe kuch hai hi nahi). Yeh
+  `strong_source_count = 0` aaya (koi chunk 0.2 se upar nahi). Yeh
   phrasing-independent signal hai, answer text mein "I don't know" grep karne se
   better.
 
