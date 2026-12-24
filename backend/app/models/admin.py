@@ -44,8 +44,9 @@ class OrgMemberRow(BaseModel):
     status: str
     is_self: bool
     is_admin: bool
-    query_count: int
-    total_cost: float
+    # None when usage data could not be loaded, which is not the same as 0.
+    query_count: int | None
+    total_cost: float | None
     avg_latency_s: float | None = None
 
 

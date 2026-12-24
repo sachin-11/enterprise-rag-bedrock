@@ -37,8 +37,9 @@ export interface OrgMember {
   status: string;
   is_self: boolean;
   is_admin: boolean;
-  query_count: number;
-  total_cost: number;
+  /** Null when usage data could not be loaded. */
+  query_count: number | null;
+  total_cost: number | null;
   avg_latency_s: number | null;
 }
 

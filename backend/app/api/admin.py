@@ -1,5 +1,8 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
+from langsmith.utils import LangSmithError
 
 from app.api.chat import run_pipeline_once
 from app.core.config import settings
@@ -32,6 +35,8 @@ from app.services import (
 from app.services.admin_service import AdminError
 from app.services.auth_service import AuthError
 from app.services.email_service import EmailSendError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -70,10 +75,16 @@ async def get_knowledge_gaps(
 async def get_users(days: int = 7, current_user: RequestContext = Depends(require_admin_context)) -> MembersResponse:
     def _load() -> MembersResponse:
         members = auth_service.list_org_members(current_user.tenant_id)
-        breakdown = admin_service.get_user_breakdown(current_user.tenant_id, days)
+        # Managing members and sharing documents must work without usage data.
+        try:
+            breakdown = admin_service.get_user_breakdown(current_user.tenant_id, days)
+        except LangSmithError:
+            logger.exception("Member usage is unavailable (tenant=%s)", current_user.tenant_id)
+            breakdown = None
         rows = []
         for member in members:
-            stats = breakdown.get(member.user_id)
+            stats = breakdown.get(member.user_id) if breakdown else None
+            no_usage = None if breakdown is None else 0
             rows.append(
                 OrgMemberRow(
                     sub=member.user_id,
@@ -82,8 +93,8 @@ async def get_users(days: int = 7, current_user: RequestContext = Depends(requir
                     status=member.status,
                     is_self=member.user_id == current_user.user_id,
                     is_admin=member.is_admin,
-                    query_count=stats.query_count if stats else 0,
-                    total_cost=stats.total_cost if stats else 0.0,
+                    query_count=stats.query_count if stats else no_usage,
+                    total_cost=stats.total_cost if stats else no_usage,
                     avg_latency_s=stats.avg_latency_s if stats else None,
                 )
             )
@@ -178,6 +189,7 @@ async def create_invite(
             email_service.send_invite_email, payload.email, current_user.tenant_id, invite_url
         )
     except EmailSendError as exc:
+        logger.warning("Invite email failed: %s", exc)
         # Never a hard failure — the admin still has the link on-screen to
         # send manually (e.g. SES sandbox mode rejects unverified
         # recipients until production access is granted).
@@ -190,7 +202,7 @@ async def create_invite(
             payload.email,
             "email delivery failed",
         )
-        return GenerateInviteResponse(invite_url=invite_url, email_sent=False, email_error=str(exc))
+        return GenerateInviteResponse(invite_url=invite_url, email_sent=False, email_error="The email couldn't be sent.")
 
     await run_in_threadpool(
         audit_service.log_event,
