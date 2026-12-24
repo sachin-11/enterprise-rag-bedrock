@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
-from app.models.chat import SourceCitation
+from app.models.chat import NOT_FOUND_MESSAGE, SourceCitation
 
 
 class MessageRecord(BaseModel):
@@ -15,6 +15,11 @@ class MessageRecord(BaseModel):
     # lets the frontend attach 👍/👎 feedback to the right run even after a
     # reload (see app/services/feedback_service.py).
     run_id: str | None = None
+
+    @computed_field
+    @property
+    def not_found(self) -> bool:
+        return self.role == "assistant" and self.content == NOT_FOUND_MESSAGE
 
 
 class ConversationSummary(BaseModel):

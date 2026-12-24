@@ -3,6 +3,11 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 
+# The whole reply when no document passage matched the question. Fixed text, so
+# the UI can recognise it and offer an upload.
+NOT_FOUND_MESSAGE = "I couldn't find this in your documents."
+
+
 class ChatQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

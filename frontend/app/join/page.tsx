@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
+import { ErrorState } from "../components/ErrorState";
 import { getInvitePreview, joinOrg } from "../lib/auth";
 
 function JoinForm() {
@@ -19,7 +20,8 @@ function JoinForm() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
+  const loadPreview = useCallback(() => {
+    setPreviewError(null);
     if (!token) {
       setPreviewError("This invite link is missing its token.");
       return;
@@ -34,6 +36,10 @@ function JoinForm() {
       })
       .catch((err: Error) => setPreviewError(err.message));
   }, [token]);
+
+  useEffect(() => {
+    loadPreview();
+  }, [loadPreview]);
 
   const handleSubmit = useCallback(
     async (event: React.FormEvent) => {
@@ -53,7 +59,11 @@ function JoinForm() {
   );
 
   if (previewError) {
-    return <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{previewError}</p>;
+    return (
+      <div className="mt-6">
+        <ErrorState title="Couldn't open this invite" message={previewError} onRetry={token ? loadPreview : undefined} />
+      </div>
+    );
   }
 
   if (orgSlug === null) {

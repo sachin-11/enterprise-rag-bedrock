@@ -21,9 +21,11 @@ export function ConversationSidebar() {
 
   const load = useCallback(() => {
     const requestId = ++latestRequestId.current;
-    listConversations()
+    return listConversations()
       .then((data) => {
-        if (latestRequestId.current === requestId) setConversations(data);
+        if (latestRequestId.current !== requestId) return;
+        setConversations(data);
+        setError(null);
       })
       .catch((err: Error) => {
         if (latestRequestId.current === requestId) setError(err.message);
@@ -33,7 +35,7 @@ export function ConversationSidebar() {
   // Re-fetch whenever the route changes — covers a brand-new conversation
   // (created by the first message of a chat) needing to appear in the list.
   useEffect(() => {
-    load();
+    void load();
   }, [pathname, load]);
 
   const handleDelete = useCallback(
@@ -48,9 +50,10 @@ export function ConversationSidebar() {
         .then(() => {
           if (wasActive) router.push("/chat");
         })
-        .catch(() => {
+        .catch(async (err: Error) => {
           // Reload from the server rather than guessing the row's old position back in.
-          load();
+          await load();
+          setError(err.message);
         });
     },
     [pathname, router, load],
@@ -77,7 +80,21 @@ export function ConversationSidebar() {
           </p>
         )}
 
-        {error && <p className="px-2.5 text-xs text-red-400">{error}</p>}
+        {error && (
+          <div role="alert" className="mb-2 px-2.5 text-xs text-red-300">
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                void load();
+              }}
+              className="mt-1 font-medium text-slate-200 underline hover:text-white"
+            >
+              Try again
+            </button>
+          </div>
+        )}
 
         {conversations === null && !error && (
           <div className="space-y-1.5 px-1">

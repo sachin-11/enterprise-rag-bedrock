@@ -135,7 +135,7 @@ def test_tenant_a_never_receives_tenant_b_chunks():
     assert response.status_code == 200
     events = _parse_sse(response.text)
 
-    assert events[0] == {"type": "conversation", "conversation_id": "fake-conversation-id"}
+    assert events[-2] == {"type": "conversation", "conversation_id": "fake-conversation-id"}
 
     sources = next(e["sources"] for e in events if e["type"] == "sources")
     assert len(sources) == 1
@@ -435,6 +435,6 @@ def test_progress_is_streamed_in_order_and_a_skipped_rerank_is_tagged(monkeypatc
     events = _parse_sse(client.post("/chat/query", json={"query": "What was Q1 revenue?"}).text)
 
     assert [e.get("stage", e["type"]) for e in events] == [
-        "conversation", "run_id", "searching", "ranking", "sources", "writing", "token", "done",
+        "run_id", "searching", "ranking", "sources", "writing", "token", "conversation", "done",
     ]
     assert run.extra["metadata"]["rerank_skipped"] is skipped

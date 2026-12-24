@@ -1,7 +1,9 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ChatSkeleton } from "../../../components/ChatSkeleton";
+import { ErrorState } from "../../../components/ErrorState";
 import { getConversation } from "../../../lib/conversations";
 import { ChatView } from "../ChatView";
 import type { Message } from "../types";
@@ -17,6 +19,8 @@ export default function ConversationPage() {
   const conversationId = params.conversationId;
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +37,7 @@ export default function ConversationPage() {
             content: message.content,
             sources: message.sources.length > 0 ? message.sources : undefined,
             runId: message.run_id,
+            notFound: message.not_found,
           })),
         );
       })
@@ -43,20 +48,22 @@ export default function ConversationPage() {
     return () => {
       cancelled = true;
     };
-  }, [conversationId]);
+  }, [conversationId, attempt]);
 
   if (error) {
     return (
-      <main className="flex min-h-0 flex-1 items-center justify-center">
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      <main className="flex min-h-0 flex-1 items-center justify-center px-6">
+        <div className="w-full max-w-md">
+          <ErrorState title="Couldn't open this chat" message={error} onRetry={retry} />
+        </div>
       </main>
     );
   }
 
   if (messages === null) {
     return (
-      <main className="flex min-h-0 flex-1 items-center justify-center">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" />
+      <main className="min-h-0 flex-1 overflow-hidden">
+        <ChatSkeleton />
       </main>
     );
   }

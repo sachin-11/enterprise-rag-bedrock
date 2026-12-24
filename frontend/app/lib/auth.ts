@@ -16,15 +16,44 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
   return fallback;
 }
 
+// Reads that take longer than this fail with a message instead of leaving a
+// loading placeholder on screen forever. Admin reads query LangSmith, which is
+// slower. Writes have no limit here: indexing can take minutes.
+const READ_TIMEOUT_MS = 30_000;
+const ADMIN_READ_TIMEOUT_MS = 60_000;
+
+/** Fired when the session has ended and can't be renewed; AuthProvider listens. */
+export const SESSION_EXPIRED_EVENT = "session-expired";
+
+/** fetch() whose failures carry a message that can be shown to the user. */
+async function request(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, credentials: "include" });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error; // the caller cancelled it
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error("The server took too long to respond. Please try again.");
+    }
+    throw new Error("Can't reach the server. Check your connection and try again.");
+  }
+}
+
 // Coalesces concurrent 401s (e.g. several components fetching on mount) into
 // a single /auth/refresh call instead of one per failed request.
 let refreshInFlight: Promise<boolean> | null = null;
 
+/** False means the session has ended. A refresh that couldn't be completed throws instead. */
 function refreshSession(): Promise<boolean> {
   if (!refreshInFlight) {
-    refreshInFlight = fetch(`${API_BASE}/auth/refresh`, { method: "POST", credentials: "include" })
-      .then((response) => response.ok)
-      .catch(() => false)
+    refreshInFlight = request(`${API_BASE}/auth/refresh`, {
+      method: "POST",
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    })
+      .then((response) => {
+        if (response.ok) return true;
+        if (response.status === 401) return false;
+        throw new Error("The server is having trouble right now. Please try again.");
+      })
       .finally(() => {
         refreshInFlight = null;
       });
@@ -41,19 +70,31 @@ function refreshSession(): Promise<boolean> {
  */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const url = path.startsWith("http") ? path : `${API_BASE}${path}`;
-  const response = await fetch(url, { ...init, credentials: "include" });
+  const isRead = (init.method ?? "GET") === "GET" && !init.signal;
+  const send = () =>
+    request(
+      url,
+      isRead
+        ? {
+            ...init,
+            signal: AbortSignal.timeout(path.startsWith("/admin") ? ADMIN_READ_TIMEOUT_MS : READ_TIMEOUT_MS),
+          }
+        : init,
+    );
+
+  const response = await send();
   if (response.status !== 401) return response;
 
-  const refreshed = await refreshSession();
-  if (!refreshed) return response;
-
-  return fetch(url, { ...init, credentials: "include" });
+  if (!(await refreshSession())) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    return response;
+  }
+  return send();
 }
 
 export async function signup(email: string, password: string, orgSlug: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/signup`, {
+  const response = await request(`${API_BASE}/auth/signup`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password, org_slug: orgSlug }),
   });
@@ -61,9 +102,8 @@ export async function signup(email: string, password: string, orgSlug: string): 
 }
 
 export async function confirmSignup(email: string, confirmationCode: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/confirm`, {
+  const response = await request(`${API_BASE}/auth/confirm`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, confirmation_code: confirmationCode }),
   });
@@ -71,9 +111,8 @@ export async function confirmSignup(email: string, confirmationCode: string): Pr
 }
 
 export async function login(email: string, password: string): Promise<AuthUser> {
-  const response = await fetch(`${API_BASE}/auth/login`, {
+  const response = await request(`${API_BASE}/auth/login`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
@@ -82,9 +121,8 @@ export async function login(email: string, password: string): Promise<AuthUser> 
 }
 
 export async function forgotPassword(email: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/forgot-password`, {
+  const response = await request(`${API_BASE}/auth/forgot-password`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
   });
@@ -94,9 +132,8 @@ export async function forgotPassword(email: string): Promise<void> {
 }
 
 export async function resetPassword(email: string, confirmationCode: string, newPassword: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/reset-password`, {
+  const response = await request(`${API_BASE}/auth/reset-password`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, confirmation_code: confirmationCode, new_password: newPassword }),
   });
@@ -111,8 +148,8 @@ export interface InvitePreview {
 }
 
 export async function getInvitePreview(token: string): Promise<InvitePreview> {
-  const response = await fetch(`${API_BASE}/auth/invite-preview?token=${encodeURIComponent(token)}`, {
-    credentials: "include",
+  const response = await request(`${API_BASE}/auth/invite-preview?token=${encodeURIComponent(token)}`, {
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, `This invite link is invalid (${response.status}).`));
@@ -121,9 +158,8 @@ export async function getInvitePreview(token: string): Promise<InvitePreview> {
 }
 
 export async function joinOrg(token: string, email: string, password: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/auth/join`, {
+  const response = await request(`${API_BASE}/auth/join`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, email, password }),
   });
@@ -131,7 +167,7 @@ export async function joinOrg(token: string, email: string, password: string): P
 }
 
 export async function logout(): Promise<void> {
-  await fetch(`${API_BASE}/auth/logout`, { method: "POST", credentials: "include" });
+  await request(`${API_BASE}/auth/logout`, { method: "POST" });
 }
 
 /** Restores the session from the httpOnly cookie on page load. Returns null if not logged in. */

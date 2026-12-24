@@ -13,6 +13,8 @@ export interface UploadState {
   status: UploadStatus;
   progress?: number;
   message?: string;
+  /** What "Retry" repeats after an error; unset when retrying can't help. */
+  retryStep?: "upload" | "index";
 }
 
 export interface Message {
@@ -21,6 +23,12 @@ export interface Message {
   content: string;
   sources?: Source[];
   isError?: boolean;
+  /** Why the answer is missing or incomplete. */
+  notice?: string;
+  /** The question to send again; set only when the answer failed or was stopped. */
+  retryQuery?: string;
+  /** No passage in the documents matched the question. */
+  notFound?: boolean;
   upload?: UploadState;
   runId?: string;
   feedback?: "up" | "down";
