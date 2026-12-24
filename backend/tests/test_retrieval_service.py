@@ -1,5 +1,11 @@
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+
+import cohere
+import pytest
 
 from app.services.retrieval_service import (
     RetrievalResult,
@@ -130,6 +136,47 @@ def test_rerank_with_cohere_falls_back_to_original_order_on_failure(monkeypatch)
     result = rerank_with_cohere("query", candidates, top_n=2)
 
     assert [r.doc_id for r in result] == ["1", "2"]
+
+
+@pytest.mark.parametrize("behaviour", ["rate_limited", "hangs"])
+def test_slow_or_rate_limited_cohere_falls_back_quickly(monkeypatch, behaviour):
+    """Uses the real SDK against a local server, because the waiting happens inside the SDK."""
+    calls = []
+    release = threading.Event()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append(self.path)
+            if behaviour == "hangs":
+                release.wait(10)
+                return
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(429)
+            self.send_header("retry-after", "20")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = cohere.Client(api_key="test", base_url=f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr("app.services.retrieval_service._get_cohere_client", lambda: client)
+    monkeypatch.setattr("app.services.retrieval_service.RERANK_TIMEOUT_SECONDS", 1)
+    candidates = [RetrievalResult(doc_id=str(i), score=0.5, text="a") for i in range(3)]
+
+    started = time.monotonic()
+    try:
+        result = rerank_with_cohere("query", candidates, top_n=2)
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+    assert time.monotonic() - started < 5
+    assert result == candidates[:2]
+    assert len(calls) == 1
 
 
 def test_rerank_with_cohere_handles_empty_candidates(monkeypatch):

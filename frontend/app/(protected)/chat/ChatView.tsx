@@ -11,13 +11,21 @@ import { ALLOWED_EXTENSIONS, isAllowedFile, syncKnowledgeBase, uploadFile } from
 import type { Message, Source } from "./types";
 
 interface StreamEvent {
-  type: "conversation" | "run_id" | "sources" | "token" | "error" | "done";
+  type: "conversation" | "run_id" | "status" | "sources" | "token" | "error" | "done";
   conversation_id?: string;
   run_id?: string;
+  stage?: string;
   sources?: Source[];
   text?: string;
   detail?: string;
 }
+
+// What the backend is doing while the user waits for the answer.
+const STAGE_LABELS: Record<string, string> = {
+  searching: "Searching your documents…",
+  ranking: "Picking the most relevant parts…",
+  writing: "Writing the answer…",
+};
 
 function createId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -92,6 +100,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   // array on every token) and only "promoted" into a real Message once the
   // stream finishes — see handleSend.
   const [streamingMessage, setStreamingMessage] = useState<{ content: string; sources?: Source[] } | null>(null);
+  const [stage, setStage] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Tracks the conversation once the first message establishes it — a ref
@@ -179,6 +188,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
     setInput("");
     setIsLoading(true);
     setStreamingMessage(null);
+    setStage(null);
 
     let text = "";
     let sources: Source[] | undefined;
@@ -196,6 +206,8 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           newConversationId = event.conversation_id;
         } else if (event.type === "run_id" && event.run_id) {
           runId = event.run_id;
+        } else if (event.type === "status" && event.stage) {
+          setStage(event.stage);
         } else if (event.type === "sources" && event.sources) {
           // Captured but not shown yet — sources arrive before generation
           // even starts, so surfacing them immediately would show a
@@ -267,7 +279,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
               <ChatBubble key={message.id} message={message} onFeedback={handleFeedback} />
             ))}
 
-            {isLoading && streamingMessage === null && <LoadingBubble />}
+            {isLoading && streamingMessage === null && <LoadingBubble label={stage ? STAGE_LABELS[stage] : undefined} />}
             {isLoading && streamingMessage !== null && (
               <ChatBubble
                 message={{
@@ -527,11 +539,14 @@ function MarkdownContent({ content }: { content: string }) {
   );
 }
 
-function LoadingBubble() {
+function LoadingBubble({ label }: { label?: string }) {
   return (
     <div className="flex items-start gap-3">
       <Avatar role="assistant" />
       <div className="max-w-[75%] space-y-2 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <p role="status" className="text-xs text-gray-500">
+          {label ?? "Working on it…"}
+        </p>
         <div className="h-2.5 w-40 animate-pulse rounded bg-gray-200" />
         <div className="h-2.5 w-56 animate-pulse rounded bg-gray-200" />
         <div className="h-2.5 w-32 animate-pulse rounded bg-gray-200" />

@@ -420,3 +420,21 @@ def test_only_sampled_unblocked_answers_are_scored_with_full_evidence(monkeypatc
         assert calls[0]["evidence"] == FAKE_KB["tenant-a"]
     if blocked:
         assert [e["text"] for e in events if e["type"] == "token"] == ["Blocked."]
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_progress_is_streamed_in_order_and_a_skipped_rerank_is_tagged(monkeypatch, skipped):
+    _as_user("tenant-a")
+    run = SimpleNamespace(id="run-1", extra={})
+    monkeypatch.setattr("app.api.chat.get_current_run_tree", lambda: run)
+    monkeypatch.setattr(
+        "app.api.chat.rerank_candidates",
+        lambda query, found, top_n: found if skipped else [replace(chunk) for chunk in found],
+    )
+
+    events = _parse_sse(client.post("/chat/query", json={"query": "What was Q1 revenue?"}).text)
+
+    assert [e.get("stage", e["type"]) for e in events] == [
+        "conversation", "run_id", "searching", "ranking", "sources", "writing", "token", "done",
+    ]
+    assert run.extra["metadata"]["rerank_skipped"] is skipped

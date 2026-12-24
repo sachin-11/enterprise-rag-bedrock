@@ -144,6 +144,10 @@ async def _run_rag_pipeline(
                                                 or failed answer — those are
                                                 still worth being able to
                                                 downvote as false positives.
+      - ("status", str)                      — "searching", "ranking", then
+                                                "writing", as each stage
+                                                starts, so the client can show
+                                                progress
       - ("sources", list[SourceCitation])   — once, before generation starts
       - ("token", str)                       — repeatedly, as text streams in
       - ("guardrail", str)                   — once, if the INPUT or OUTPUT
@@ -214,6 +218,7 @@ async def _run_rag_pipeline(
         yield "guardrail", input_check.output_text
         return
 
+    yield "status", "searching"
     standalone_query = await run_in_threadpool(rewrite_query, query, chat_history, history_summary)
 
     # Semantic cache lookup. Scoped to (tenant_id, user_id, is_admin) — never
@@ -258,7 +263,12 @@ async def _run_rag_pipeline(
         yield "error", f"Failed to retrieve context: {exc}"
         return
 
+    yield "status", "ranking"
     reranked = await run_in_threadpool(rerank_candidates, standalone_query, retrieved, RERANK_TOP_N)
+    # A successful rerank returns re-scored copies; its fallback returns the originals.
+    rerank_skipped = any(chunk is original for chunk in reranked for original in retrieved)
+    if run is not None:
+        run.extra.setdefault("metadata", {}).update({"rerank_skipped": rerank_skipped})
     reranked = filter_authorized_results(reranked, context)
     # Drop anything the reranker itself scored as not actually relevant —
     # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
@@ -309,6 +319,7 @@ async def _run_rag_pipeline(
         "Answer using only the context above, citing sources inline like [1]."
     )
 
+    yield "status", "writing"
     llm = _get_answer_llm()
     generated_chunks: list[str] = []
     try:
@@ -491,6 +502,8 @@ async def chat_query(
                 run_id = data
                 watchdog_state["run_id"] = data
                 yield _sse({"type": "run_id", "run_id": run_id})
+            elif kind == "status":
+                yield _sse({"type": "status", "stage": data})
             elif kind == "sources":
                 sources = data
                 yield _sse({"type": "sources", "sources": [s.model_dump() for s in sources]})

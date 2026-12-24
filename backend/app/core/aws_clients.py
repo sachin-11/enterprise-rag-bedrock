@@ -44,7 +44,10 @@ def get_bedrock_rerank_client():
     # Separate from get_bedrock_agent_runtime_client: the Rerank API is only
     # available in some regions, which may not be the app's AWS_REGION.
     return get_boto3_session().client(
-        "bedrock-agent-runtime", region_name=settings.bedrock_rerank_region or settings.aws_region
+        "bedrock-agent-runtime",
+        region_name=settings.bedrock_rerank_region or settings.aws_region,
+        # Rerank has a fallback, so give up quickly rather than keep the user waiting.
+        config=Config(connect_timeout=3, read_timeout=3, retries={"total_max_attempts": 1}),
     )
 
 
