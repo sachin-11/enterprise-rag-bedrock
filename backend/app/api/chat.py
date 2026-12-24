@@ -31,6 +31,7 @@ from app.services.conversation_repository import (
     touch_conversation,
     update_history_summary,
 )
+from app.services.document_store import find_document_key
 from app.services.feedback_service import FeedbackError, submit_feedback
 from app.services.guardrail_service import check_content
 from app.services.injection_service import scan_for_injection
@@ -150,6 +151,7 @@ async def _run_rag_pipeline(
     use_cache: bool = True,
     on_evidence: Optional[Callable[[list[KBRetrievalResult], list[KBRetrievalResult]], None]] = None,
     trace_metadata: Optional[dict] = None,
+    document_key: Optional[str] = None,
 ) -> AsyncIterator[tuple[str, object]]:
     """The retrieval + generation pipeline, as one connected LangSmith trace.
 
@@ -219,6 +221,9 @@ async def _run_rag_pipeline(
     (retrieved, reranked) chunks with their full text. It is a callback, not
     another yielded event, so chunk text is never added to the client stream
     or to the trace output. trace_metadata is added to the run's metadata.
+
+    document_key limits the search to one document the user picked. The answer
+    cache is skipped, because its entries don't record such a limit.
     """
     # Tags this trace with tenant_id/user_id so the admin dashboard
     # (app/services/admin_service.py) can filter LangSmith runs by
@@ -255,7 +260,7 @@ async def _run_rag_pipeline(
     # built from documents they can't actually see.
     # Member answers depend on mutable document shares. Cached citations do
     # not carry enough ACL metadata to reauthorize after a share is revoked.
-    cacheable = use_cache and context.is_admin
+    cacheable = use_cache and context.is_admin and document_key is None
     # The embedding is only the cache key, so don't pay for it (or fail on it)
     # when the cache isn't used.
     query_embedding = await run_in_threadpool(embed_text, standalone_query) if cacheable else []
@@ -283,7 +288,7 @@ async def _run_rag_pipeline(
     # last check catches revoked shares before the next KB ingestion sync.
     try:
         retrieved = await run_in_threadpool(
-            retrieve_authorized_evidence, retrieval_query_text, kb_id, context, RETRIEVE_TOP_K
+            retrieve_authorized_evidence, retrieval_query_text, kb_id, context, RETRIEVE_TOP_K, document_key
         )
     except BedrockKBError as exc:
         yield "error", f"Failed to retrieve context: {exc}"
@@ -299,7 +304,10 @@ async def _run_rag_pipeline(
     # Drop anything the reranker itself scored as not actually relevant —
     # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
     # RETRIEVE_TOP_K's fused/KB score isn't comparable to Cohere's.
-    reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
+    # In a document the user picked, "summarize this" scores low everywhere, and
+    # low scores don't mean the documents are missing something.
+    if document_key is None:
+        reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
     if on_evidence is not None:
         on_evidence(retrieved, reranked)
 
@@ -310,7 +318,9 @@ async def _run_rag_pipeline(
     # strong_source_count feeds the knowledge gaps panel
     # (app/services/admin_service.py::get_knowledge_gaps); source_count is how
     # many chunks the model was offered.
-    strong_source_count = sum(result.score >= GAP_RELEVANCE_SCORE for result in reranked)
+    strong_source_count = sum(
+        document_key is not None or result.score >= GAP_RELEVANCE_SCORE for result in reranked
+    )
     if run is not None:
         run.extra.setdefault("metadata", {}).update(
             {"source_count": len(sources), "strong_source_count": strong_source_count}
@@ -468,6 +478,16 @@ async def chat_query(
             detail="BEDROCK_KB_ID is not configured.",
         )
 
+    document_key = None
+    if payload.document_id:
+        try:
+            document_key = await run_in_threadpool(find_document_key, tenant_id, str(payload.document_id))
+        except (ClientError, BotoCoreError) as exc:
+            logger.exception("Document lookup failed (tenant=%s correlation=%s)", tenant_id, context.correlation_id)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The document couldn't be opened. Please try again.") from exc
+        if document_key is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "This document isn't available any more.")
+
     if payload.conversation_id:
         # get_conversation looks up by (user_id, conversation_id) together —
         # this is what stops one user from continuing another user's
@@ -563,6 +583,7 @@ async def chat_query(
             history_summary,
             on_evidence=keep_evidence if online_eval_sampled else None,
             trace_metadata={online_eval_service.SAMPLED_TAG: True} if online_eval_sampled else None,
+            document_key=document_key,
         ):
             if kind == "run_id":
                 run_id = data

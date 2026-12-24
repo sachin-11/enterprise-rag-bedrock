@@ -42,6 +42,7 @@ def build_policy(account_id: str, deny_prefixes: list[str]) -> dict:
             [
                 "bedrock:Retrieve",
                 "bedrock:ListDataSources",
+                "bedrock:ListKnowledgeBaseDocuments",
                 "bedrock:StartIngestionJob",
                 "bedrock:GetIngestionJob",
                 "bedrock:ListIngestionJobs",

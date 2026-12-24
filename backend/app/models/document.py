@@ -25,7 +25,8 @@ class DocumentSummary(BaseModel):
     document_id: str
     filename: str
     upload_timestamp: datetime
-    status: str
+    # "uploaded" means stored, but its indexing status isn't known.
+    status: Literal["uploaded", "processing", "ready", "failed"]
 
 
 class DocumentListResponse(BaseModel):

@@ -7,6 +7,7 @@ export const LIST_URL = `${API_BASE}/documents`;
 export const deleteDocumentUrl = (documentId: string) => `${API_BASE}/documents/${documentId}`;
 
 export const ALLOWED_EXTENSIONS = [".pdf", ".docx"];
+const MAX_FILE_BYTES = 20 * 1024 * 1024; // the API's limit
 
 export interface UploadResponse {
   document_id: string;
@@ -15,9 +16,13 @@ export interface UploadResponse {
   duplicate: boolean;
 }
 
-export function isAllowedFile(file: File): boolean {
+/** Why the API would refuse this file, or null if it can be uploaded. */
+export function fileProblem(file: File): string | null {
   const name = file.name.toLowerCase();
-  return ALLOWED_EXTENSIONS.some((ext) => name.endsWith(ext));
+  if (!ALLOWED_EXTENSIONS.some((ext) => name.endsWith(ext))) return "Only PDF and Word (.docx) files are supported.";
+  if (file.size > MAX_FILE_BYTES) return "This file is larger than 20 MB.";
+  if (file.size === 0) return "This file is empty.";
+  return null;
 }
 
 export function uploadFile(file: File, onProgress: (percent: number) => void): Promise<UploadResponse> {
@@ -60,7 +65,7 @@ export function uploadFile(file: File, onProgress: (percent: number) => void): P
       }
     };
 
-    xhr.onerror = () => reject(new Error("Network error — is the backend running?"));
+    xhr.onerror = () => reject(new Error("Can't reach the server. Check your connection and try again."));
 
     xhr.send(formData);
   });
@@ -85,11 +90,24 @@ export async function syncKnowledgeBase(): Promise<void> {
   }
 }
 
+/** "uploaded" means the server doesn't know whether the document can be searched yet. */
+export type DocumentStatus = "uploaded" | "processing" | "ready" | "failed";
+
 export interface DocumentSummary {
   document_id: string;
   filename: string;
   upload_timestamp: string;
-  status: string;
+  status: DocumentStatus;
+}
+
+/** Makes an uploaded document searchable. Resolves when it is, which can take minutes. */
+export async function indexDocument(documentId: string): Promise<void> {
+  await syncKnowledgeBase();
+  // The job covers many files and can finish although this one failed.
+  const documents = await listDocuments().catch(() => []);
+  if (documents.find((document) => document.document_id === documentId)?.status === "failed") {
+    throw new Error("This file couldn't be read. It may be damaged, empty or password-protected.");
+  }
 }
 
 export async function listDocuments(): Promise<DocumentSummary[]> {

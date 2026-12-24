@@ -11,6 +11,8 @@ export type UploadStatus = "uploading" | "syncing" | "success" | "duplicate" | "
 export interface UploadState {
   fileName: string;
   status: UploadStatus;
+  /** Set once the file is stored. */
+  documentId?: string;
   progress?: number;
   message?: string;
   /** What "Retry" repeats after an error; unset when retrying can't help. */

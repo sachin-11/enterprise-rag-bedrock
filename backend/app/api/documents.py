@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import json
+import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import openai
@@ -24,17 +26,20 @@ from app.models.document import (
     IngestResponse,
     UpdateSharingRequest,
 )
-from app.models.kb_sync import SyncKBRequest, SyncKBResponse
+from app.models.kb_sync import SyncKBResponse
 from app.services import audit_service, auth_service, cache_service
 from app.services.bedrock_kb_service import (
     SHARED_WITH_METADATA_KEY,
     TENANT_ID_METADATA_KEY,
     UPLOADED_BY_METADATA_KEY,
     BedrockKBError,
+    get_document_statuses,
     sync_knowledge_base,
 )
-from app.services.document_store import delete_document, get_document, save_document
+from app.services.document_store import delete_document, find_document_key, get_document, save_document
 from app.services.ingestion_service import DocumentNotFoundError, ingest_document
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -42,6 +47,39 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 _READ_CHUNK_SIZE = 1024 * 1024
 CONTENT_HASH_METADATA_KEY = "content-hash"
+
+# A file Bedrock doesn't list yet is waiting for its first indexing job. After
+# this long, no job is coming on its own.
+INDEXING_GRACE_PERIOD = timedelta(minutes=10)
+_READY_STATUSES = {"INDEXED", "PARTIALLY_INDEXED", "METADATA_PARTIALLY_INDEXED"}
+_PROCESSING_STATUSES = {"PENDING", "STARTING", "IN_PROGRESS"}
+
+
+def _document_status(kb_status: str | None, uploaded_at: datetime) -> str:
+    if kb_status in _READY_STATUSES:
+        return "ready"
+    if kb_status in _PROCESSING_STATUSES:
+        return "processing"
+    if kb_status in (None, "NOT_FOUND") and datetime.now(timezone.utc) - uploaded_at < INDEXING_GRACE_PERIOD:
+        return "processing"
+    return "failed"
+
+
+def _load_document_statuses() -> dict[str, str] | None:
+    """None when the statuses can't be read; the document list is still useful without them."""
+    if not settings.bedrock_kb_id:
+        return None
+    try:
+        return get_document_statuses(settings.bedrock_kb_id)
+    except BedrockKBError:
+        logger.warning("Document indexing statuses are unavailable", exc_info=True)
+        return None
+
+
+def _aws_failure(message: str, context: RequestContext) -> HTTPException:
+    """A 502 with text for the user. AWS errors name internal resources, so they go to the log."""
+    logger.error("%s (tenant=%s correlation=%s)", message, context.tenant_id, context.correlation_id, exc_info=True)
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message)
 
 
 def _tenant_prefix(tenant_id: str) -> str:
@@ -81,20 +119,6 @@ def _find_duplicate_by_hash(tenant_id: str, content_hash: str) -> dict | None:
             parsed = _parse_document_id_and_filename(tenant_id, obj["Key"])
             if parsed:
                 return {"document_id": parsed[0], "s3_key": obj["Key"]}
-    return None
-
-
-def _resolve_document_s3_key(tenant_id: str, document_id: str) -> str | None:
-    """Finds the primary (non-sidecar) S3 key for a document_id, scoped to the
-    caller's own tenant prefix — same "nothing to find outside your own
-    prefix" isolation as delete_document_endpoint.
-    """
-    s3_client = get_s3_client()
-    prefix = f"{tenant_id}/{document_id}/"
-    response = s3_client.list_objects_v2(Bucket=settings.s3_bucket_name, Prefix=prefix)
-    for obj in response.get("Contents", []):
-        if not obj["Key"].endswith(".metadata.json"):
-            return obj["Key"]
     return None
 
 
@@ -208,10 +232,7 @@ async def upload_document(
     try:
         existing = await run_in_threadpool(_find_duplicate_by_hash, tenant_id, content_hash)
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to check for duplicate uploads: {exc}",
-        ) from exc
+        raise _aws_failure("The upload couldn't be saved. Please try again.", current_user) from exc
     if existing is not None:
         return DocumentUploadResponse(
             document_id=existing["document_id"],
@@ -266,10 +287,7 @@ async def upload_document(
             ContentType="application/json",
         )
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to upload file to S3: {exc}",
-        ) from exc
+        raise _aws_failure("The upload couldn't be saved. Please try again.", current_user) from exc
 
     metadata = DocumentMetadata(
         document_id=document_id,
@@ -308,12 +326,11 @@ async def list_documents_endpoint(current_user: RequestContext = Depends(get_req
         return _filter_files_for_member(current_user.user_id, files)
 
     try:
-        files = await run_in_threadpool(_load)
+        files, statuses = await asyncio.gather(
+            run_in_threadpool(_load), run_in_threadpool(_load_document_statuses)
+        )
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to list documents: {exc}",
-        ) from exc
+        raise _aws_failure("Your documents couldn't be loaded. Please try again.", current_user) from exc
 
     summaries = []
     for obj in files:
@@ -326,7 +343,9 @@ async def list_documents_endpoint(current_user: RequestContext = Depends(get_req
                 document_id=document_id,
                 filename=filename,
                 upload_timestamp=obj["LastModified"],
-                status="uploaded",
+                status="uploaded"
+                if statuses is None
+                else _document_status(statuses.get(f"s3://{settings.s3_bucket_name}/{obj['Key']}"), obj["LastModified"]),
             )
         )
 
@@ -353,10 +372,7 @@ async def delete_document_endpoint(
     try:
         response = await run_in_threadpool(s3_client.list_objects_v2, Bucket=settings.s3_bucket_name, Prefix=prefix)
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to look up document: {exc}",
-        ) from exc
+        raise _aws_failure("The document couldn't be deleted. Please try again.", current_user) from exc
 
     keys = [obj["Key"] for obj in response.get("Contents", [])]
     if not keys:
@@ -366,10 +382,7 @@ async def delete_document_endpoint(
         for key in keys:
             s3_client.delete_object(Bucket=settings.s3_bucket_name, Key=key)
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to delete file from S3: {exc}",
-        ) from exc
+        raise _aws_failure("The document couldn't be deleted. Please try again.", current_user) from exc
 
     # Best-effort: also clears any bookkeeping left by the separate
     # OpenSearch ingest pipeline (app/services/ingestion_service.py), which
@@ -402,17 +415,14 @@ async def get_document_shares(
 ) -> DocumentSharingResponse:
     tenant_id = current_user.tenant_id
 
-    s3_key = await run_in_threadpool(_resolve_document_s3_key, tenant_id, document_id)
+    s3_key = await run_in_threadpool(find_document_key, tenant_id, document_id)
     if s3_key is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No document found with id '{document_id}'")
 
     try:
         sharing = await run_in_threadpool(_get_document_sharing, s3_key)
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to read document sharing: {exc}",
-        ) from exc
+        raise _aws_failure("Sharing couldn't be loaded. Please try again.", current_user) from exc
 
     return DocumentSharingResponse(
         document_id=document_id, uploaded_by=sharing["uploaded_by"], shared_with=sharing["shared_with"]
@@ -431,7 +441,7 @@ async def update_document_shares(
 ) -> DocumentSharingResponse:
     tenant_id = current_user.tenant_id
 
-    s3_key = await run_in_threadpool(_resolve_document_s3_key, tenant_id, document_id)
+    s3_key = await run_in_threadpool(find_document_key, tenant_id, document_id)
     if s3_key is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No document found with id '{document_id}'")
 
@@ -452,10 +462,7 @@ async def update_document_shares(
     try:
         sharing = await run_in_threadpool(_set_document_sharing, s3_key, payload.user_ids)
     except (BotoCoreError, ClientError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to update document sharing: {exc}",
-        ) from exc
+        raise _aws_failure("Sharing couldn't be saved. Please try again.", current_user) from exc
 
     parsed = _parse_document_id_and_filename(tenant_id, s3_key)
     await run_in_threadpool(
@@ -502,10 +509,7 @@ async def ingest_document_endpoint(
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except (ClientError, BotoCoreError, openai.APIError, OpenSearchException) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Ingestion failed: {exc}",
-        ) from exc
+        raise _aws_failure("Indexing failed. Please try again.", current_user) from exc
 
     return IngestResponse(
         document_id=result.document_id,
@@ -520,23 +524,25 @@ async def ingest_document_endpoint(
     status_code=status.HTTP_200_OK,
 )
 async def sync_kb(
-    payload: SyncKBRequest = SyncKBRequest(),
-    _current_user: RequestContext = Depends(get_request_context),
+    current_user: RequestContext = Depends(require_admin_context),
 ) -> SyncKBResponse:
     # No tenant scoping here — a Bedrock KB sync reconciles the whole
-    # knowledge base at once, not one tenant's slice of it. Still requires a
-    # valid session so this can't be triggered by an anonymous request.
-    kb_id = payload.kb_id or settings.bedrock_kb_id
+    # knowledge base at once, not one tenant's slice of it. Admin only, like
+    # everything that needs a sync afterwards (upload, delete, share).
+    kb_id = settings.bedrock_kb_id
     if not kb_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No kb_id was provided and BEDROCK_KB_ID is not configured.",
+            detail="BEDROCK_KB_ID is not configured.",
         )
 
     try:
         # sync_knowledge_base blocks (it polls with time.sleep), so it runs off the event loop.
-        result = await run_in_threadpool(sync_knowledge_base, kb_id, payload.data_source_id)
+        result = await run_in_threadpool(sync_knowledge_base, kb_id)
     except BedrockKBError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise _aws_failure("Indexing didn't finish. Please try again.", current_user) from exc
+    if result["status"] == "FAILED":
+        logger.error("Ingestion job %s failed: %s", result["ingestion_job_id"], result["failure_reasons"])
+        raise _aws_failure("Indexing failed. Please try again.", current_user)
 
-    return SyncKBResponse(**result)
+    return SyncKBResponse(status=result["status"])
