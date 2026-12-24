@@ -1,4 +1,5 @@
 # Free checks on every pull request: no secrets, no AWS or model calls.
+# On main, a backend change is then deployed to Railway.
 name: CI
 
 on:
@@ -11,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # never stop a deploy halfway
 
 jobs:
   backend:
@@ -51,3 +52,54 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run lint
+
+  deploy:
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      API_URL: https://api.rasuonline.in
+      RAILWAY_SERVICE: 90b5bf5a-8d3e-466a-8194-6fd100de979d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # to compare with the commit that is live
+      - name: Decide whether to deploy
+        id: plan
+        env:
+          HAS_TOKEN: ${{ secrets.RAILWAY_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::warning::Not deployed: the RAILWAY_TOKEN secret is not set."
+            exit 0
+          fi
+          # Compared with what is live, not with the previous commit, so a failed
+          # deploy is retried by the next merge.
+          live=$(curl -fsS -m 20 "$API_URL/health" | jq -r '.version // empty' || true)
+          if git cat-file -e "$live^{commit}" 2>/dev/null && git diff --quiet "$live" "$GITHUB_SHA" -- backend; then
+            echo "::notice::Not deployed: backend/ has not changed since $live."
+            exit 0
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        if: steps.plan.outputs.deploy == 'true'
+        working-directory: backend
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          echo "$GITHUB_SHA" > VERSION
+          npx --yes @railway/cli@5.63.1 up --ci --service "$RAILWAY_SERVICE" --message "Deploy main ${GITHUB_SHA::7}"
+      - name: Wait until this commit is live
+        if: steps.plan.outputs.deploy == 'true'
+        run: |
+          for _ in $(seq 1 60); do
+            live=$(curl -fsS -m 10 "$API_URL/health" | jq -r '.version // empty' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "Live: $live"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$GITHUB_SHA is not live after 5 minutes. If its health check failed, Railway is still running the old version."
+          exit 1

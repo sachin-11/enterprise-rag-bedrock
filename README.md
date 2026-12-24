@@ -84,7 +84,7 @@ cp .env.example .env   # fill in the values below
 poetry run uvicorn app.main:app --reload
 ```
 
-Health check: `GET http://localhost:8000/health` → `{"status": "ok"}`
+Health check: `GET http://localhost:8000/health` → `{"status": "ok", "version": "unknown"}` (the deployed commit in production)
 
 Run tests: `poetry run pytest`
 
@@ -106,6 +106,21 @@ docker compose up --build
 
 - Backend: `http://localhost:8000`
 - Frontend: `http://localhost:3000`
+
+## Deployment
+
+Vercel deploys the frontend on every merge to `main`. The `deploy` job in
+`.github/workflows/ci.yml` deploys the backend to Railway when the tests pass and
+`backend/` differs from the commit that is live. It then waits until `/health`
+reports the new commit.
+
+`backend/railway.json` makes Railway send traffic to a new server only after
+`/health` answers, and gives the old one 90 seconds to finish open requests. If
+the new server never becomes healthy, the old one keeps running.
+
+Setup: create a project token for the production environment in Railway (Project
+Settings → Tokens), then run `gh secret set RAILWAY_TOKEN`. Without the secret the
+job skips the deploy with a warning.
 
 ## Environment variables (`backend/.env`)
 
