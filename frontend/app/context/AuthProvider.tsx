@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useToast } from "../components/Toasts";
 import {
   confirmSignup as apiConfirmSignup,
   login as apiLogin,
@@ -47,11 +48,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     retry();
   }, [retry]);
 
+  const showToast = useToast();
+  const isLoggedIn = useRef(false);
   useEffect(() => {
-    const handleExpired = () => setUser(null);
+    isLoggedIn.current = user !== null;
+  }, [user]);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      // Also fires for visitors who never logged in, and once per failed request.
+      if (isLoggedIn.current) showToast("Your session has ended. Please log in again.", "error");
+      isLoggedIn.current = false;
+      setUser(null);
+    };
     window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
-  }, []);
+  }, [showToast]);
 
   const login = useCallback(async (email: string, password: string) => {
     const authUser = await apiLogin(email, password);

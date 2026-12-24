@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useToast } from "../../components/Toasts";
 import { useAuth } from "../../context/AuthProvider";
 import {
   cancelInvite,
@@ -58,6 +59,7 @@ export function TeamTab() {
   const members = useResource(loadMembers);
   const invites = useResource(getPendingInvites);
   const log = useResource(loadLog);
+  const showToast = useToast();
 
   return (
     <>
@@ -76,6 +78,7 @@ export function TeamTab() {
                       onCancelled={() => {
                         invites.setData((prev) => prev.filter((row) => row.invite_id !== invite.invite_id));
                         forgetInvite(invite.email);
+                        showToast(`The invite for ${invite.email} was cancelled.`);
                       }}
                     />
                   ))}
@@ -287,6 +290,8 @@ interface MemberAction {
   confirmLabel: string;
   busyLabel: string;
   isDestructive: boolean;
+  /** Shown when it worked. */
+  done: string;
   run: () => Promise<void>;
   change: Partial<OrgMember>;
 }
@@ -301,6 +306,7 @@ function memberActions(member: OrgMember): { admin: MemberAction; access: Member
           confirmLabel: "Remove admin",
           busyLabel: "Removing…",
           isDestructive: true,
+          done: `${email} is no longer an admin.`,
           run: () => demoteFromAdmin(sub),
           change: { is_admin: false },
         }
@@ -310,6 +316,7 @@ function memberActions(member: OrgMember): { admin: MemberAction; access: Member
           confirmLabel: "Make admin",
           busyLabel: "Saving…",
           isDestructive: false,
+          done: `${email} is now an admin.`,
           run: () => promoteToAdmin(sub),
           change: { is_admin: true },
         },
@@ -320,6 +327,7 @@ function memberActions(member: OrgMember): { admin: MemberAction; access: Member
           confirmLabel: "Suspend",
           busyLabel: "Suspending…",
           isDestructive: true,
+          done: `${email} is suspended.`,
           run: () => suspendUser(sub),
           change: { enabled: false },
         }
@@ -329,6 +337,7 @@ function memberActions(member: OrgMember): { admin: MemberAction; access: Member
           confirmLabel: "Reactivate",
           busyLabel: "Reactivating…",
           isDestructive: false,
+          done: `${email} can log in again.`,
           run: () => unsuspendUser(sub),
           change: { enabled: true },
         },
@@ -340,6 +349,7 @@ const BADGE = "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium";
 function MemberItem({ member, onChanged }: { member: OrgMember; onChanged: (change: Partial<OrgMember>) => void }) {
   const [confirming, setConfirming] = useState<MemberAction | null>(null);
   const actions = memberActions(member);
+  const showToast = useToast();
 
   return (
     <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -386,6 +396,7 @@ function MemberItem({ member, onChanged }: { member: OrgMember; onChanged: (chan
           onConfirm={async () => {
             await confirming.run();
             onChanged(confirming.change);
+            showToast(confirming.done);
           }}
           onClose={() => setConfirming(null)}
         >
