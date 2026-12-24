@@ -159,6 +159,8 @@ poetry run python scripts/seed_eval_corpus.py            # dry run; --apply uplo
 poetry run python scripts/run_eval.py --label baseline   # paid model calls
 ```
 
+In CI, [`ci.yml`](.github/workflows/ci.yml) runs the free checks on every pull request: backend tests (including the offline access attacks), the router eval, and the frontend type-check and lint. [`quality-eval.yml`](.github/workflows/quality-eval.yml) runs the paid suites on demand and fails if a score breaks [`eval/thresholds.json`](backend/eval/thresholds.json). It needs these repository secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `BEDROCK_KB_ID`, `S3_BUCKET_NAME`, `COHERE_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID` if the key needs it, and `OPENAI_API_KEY` for ragas only. To gate a saved report for free, use `run_eval.py --check-report <report.json>`.
+
 Results on 24 December 2026, before and after lowering the rerank score cut-off (0.2 → 0.01) and turning HyDE off (`HYDE_ENABLED`). The holdout questions were committed before any tuning; the dev set was used for tuning.
 
 | | Holdout before | Holdout after | Dev before | Dev after |

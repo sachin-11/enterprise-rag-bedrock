@@ -26,13 +26,15 @@ for ragas' answer_relevancy, and leaves it unscored without OPENAI_API_KEY.
 
 Exit code is 1 if any case errored, leaked, was inconclusive or was misrouted,
 or if the reranker failed and was skipped (its scores would be wrong).
-Quality scores never fail the run: no baseline exists yet to set thresholds.
+Quality scores fail the run only with --gate, which checks them against
+eval/thresholds.json. --check-report does the same for a saved report, for free.
 
 Usage:
     poetry install --with eval
     poetry run python scripts/run_eval.py --suite router
     poetry run python scripts/run_eval.py --suite quality --limit 5 --skip-ragas
     poetry run python scripts/run_eval.py --label baseline
+    poetry run python scripts/run_eval.py --check-report eval/report_<timestamp>.json
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ from app.evaluation.dataset import (  # noqa: E402
     load_router_cases,
     load_security_cases,
 )
+from app.evaluation.gate import gate_failures, load_thresholds  # noqa: E402
 from app.evaluation.metrics import mean  # noqa: E402
 
 # Tune settings on "dev" only. "holdout" exists to check a finished change, and
@@ -321,6 +324,15 @@ def has_failures(report: dict[str, Any]) -> bool:
     )
 
 
+def exit_code(report: dict[str, Any], gate: bool) -> int:
+    failures = gate_failures(report, load_thresholds()) if gate else []
+    if gate:
+        print("\n=== Gate: " + ("FAIL" if failures else "thresholds met") + " ===")
+        for failure in failures:
+            print(f"  ! {failure}")
+    return int(has_failures(report) or bool(failures))
+
+
 def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -366,13 +378,21 @@ def main() -> int:
         default="openai",
         help="Keep it the same across runs you compare",
     )
+    parser.add_argument("--gate", action="store_true", help="Exit 1 if a score breaks eval/thresholds.json")
+    parser.add_argument("--check-report", type=Path, help="Only gate this saved report_*.json; no model calls")
     args = parser.parse_args()
+    if args.gate and (args.suite in ("router", "security") or args.category or args.limit):
+        parser.error("--gate needs the whole quality suite: drop --category/--limit, use --suite quality or all")
+    if args.check_report:
+        report = json.loads(args.check_report.read_text(encoding="utf-8"))
+        print_report(report)
+        return exit_code(report, gate=True)
     if args.ragas_from:
         report = json.loads(args.ragas_from.read_text(encoding="utf-8"))
         # The judge that scored the other metrics must score these too.
         finish_with_ragas(report, args.ragas_from, report["config"]["judge_provider"])
         print_report(report)
-        return int(has_failures(report))
+        return exit_code(report, args.gate)
     suites = {"router", "quality", "security"} if args.suite == "all" else {args.suite}
 
     report: dict[str, Any] = {}
@@ -401,7 +421,7 @@ def main() -> int:
 
     print_report(report)
     print(f"\nSaved {report_path}")
-    return int(has_failures(report))
+    return exit_code(report, args.gate)
 
 
 if __name__ == "__main__":

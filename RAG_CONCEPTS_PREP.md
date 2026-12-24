@@ -515,7 +515,7 @@ Dono case mein eval pe before/after compare.
 | Similarity | Cosine (`cosinesimil`, cache 0.93) | Normalized vectors pe dot = same ranking |
 | Hybrid | Bedrock built-in; khud ka dense + BM25 + RRF (k=60) | Weighted fusion: labeled data chahiye |
 | Rerank | Cohere v3.5, 20 → 4, min score 0.01, original query pe | Self-hosted cross-encoder: GPU ops |
-| Eval | Recall/MRR/NDCG, refusal, citations, security, ragas + 👍/👎 | CI gate: pehle baseline chahiye |
+| Eval | Recall/MRR/NDCG, refusal, citations, security, ragas + 👍/👎 | Har PR par paid eval: cost; isliye quality gate manual hai |
 | Context stuffing | 4 chunks, history 3 turns + summary, max 1024 | Contextual compression: extra LLM call |
 | Lost in middle | Kam chunks, relevance order, numbered citations | Reorder: 4 chunks pe faayda nahi |
 | RAG type | Advanced + modular (cache short-circuit, swappable retriever) | Agentic: latency; agents admin side pe use kiye |

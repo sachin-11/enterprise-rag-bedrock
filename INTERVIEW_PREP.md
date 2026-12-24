@@ -455,8 +455,25 @@ theek karke saved answers dobara score kiye. Seekh: fail hue cases khud padho.
 - 63 dev + 24 holdout cases aur 12-document corpus synthetic hain; real user queries abhi nahi hain.
 - Judge ko human labels se calibrate nahi kiya. Baseline mein judge (Sonnet) aur
   answer model (Opus) alag hain, par dono Claude hain, to bias ho sakta hai.
-- CI gate aur online eval abhi nahi hain. Baseline aa gaya hai, to gate ke
-  thresholds ab rakhe ja sakte hain.
+- Online eval abhi nahi hai. Paid quality gate manual hai, har PR par nahi chalta.
+
+### CI gate
+
+- **Har PR par (free, `ci.yml`):** backend tests, jinmein tenant-isolation aur ACL
+  attacks offline chalte hain, router eval, aur frontend ka type-check aur lint.
+  Koi secret nahi chahiye.
+- **Manual (paid, `quality-eval.yml`):** asli pipeline chalti hai aur score
+  `eval/thresholds.json` se neeche gaya to run fail. Fork ka PR ise chala kar paisa
+  kharch nahi kar sakta, na secrets padh sakta hai.
+- **Threshold kaise chune:** fix se pehle aur baad ke score ke beech, 1-2 cases ke
+  noise ki jagah chhodkar. 100% rakhte to LLM ke normal farq se gate laal hota.
+- **Gate ka bhi test hai:** fix se pehle ke dono asli reports fail hone chahiye aur
+  baad ke dono pass. Judge band ho to bhi gate fail hota hai.
+- **CI banate waqt 2 asli bugs mile:** `ragas` aur `datasets` ke versions takra rahe
+  the, to saaf install (Docker build) fail hota. Aur declared `langchain-anthropic`
+  mein `reasoning_effort` parameter tha hi nahi, to Claude ki har call fail hoti.
+  Meri machine par dono chhupe the kyunki wahan naye versions the. Isliye ab
+  `poetry.lock` commit hai aur request arguments ka test hai.
 
 ### Online feedback se farq
 

@@ -1,0 +1,71 @@
+# Paid: runs the real pipeline and an LLM judge. Manual only, so a pull request
+# (including one from a fork) can never spend money or read the secrets.
+# The repository is public, so the uploaded report is too; the eval corpus is synthetic.
+name: Quality eval (paid)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: Tune on dev; use holdout only to check a finished change
+        type: choice
+        options: [dev, holdout]
+        default: dev
+      ragas:
+        description: Also run ragas (costs more; not part of the gate)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The Cohere key's rate limit is shared by all runs.
+concurrency: quality-eval
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      LLM_PROVIDER: anthropic
+      LANGCHAIN_TRACING_V2: "false"
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      BEDROCK_KB_ID: ${{ secrets.BEDROCK_KB_ID }}
+      S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+      COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }} # ragas answer relevancy only
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install poetry==2.5.3
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: poetry
+          cache-dependency-path: backend/poetry.lock
+      - run: poetry install --no-root --only main,eval
+      - name: Run the eval and check eval/thresholds.json
+        env:
+          DATASET: ${{ inputs.dataset }}
+          RAGAS_FLAG: ${{ !inputs.ragas && '--skip-ragas' || '' }}
+        run: >
+          poetry run python scripts/run_eval.py --gate --suite all
+          --dataset "$DATASET" $RAGAS_FLAG --judge-provider anthropic
+          --max-per-minute 8 --label "ci-$DATASET-$GITHUB_RUN_ID"
+      # Only this run's files; older reports are committed next to them.
+      - name: Collect the new report
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/eval"
+          git ls-files --others --exclude-standard eval | xargs -r cp -t "$RUNNER_TEMP/eval"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-report-${{ inputs.dataset }}
+          path: ${{ runner.temp }}/eval
