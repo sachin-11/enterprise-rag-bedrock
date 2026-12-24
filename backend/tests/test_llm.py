@@ -45,3 +45,17 @@ def test_get_chat_llm_provider_override_beats_setting(monkeypatch):
     model = llm.get_chat_llm("fast", temperature=0.0, provider="openai")
 
     assert type(model).__name__ == "ChatOpenAI"
+
+
+def test_get_chat_llm_builds_anthropic_without_sampling_parameters(monkeypatch):
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    monkeypatch.setattr(settings, "anthropic_workspace_id", "wrkspc_test")
+
+    model = llm.get_chat_llm("answer", temperature=0.2, max_tokens=1024, provider="anthropic")
+    judge = llm.get_chat_llm("judge", temperature=0.0, provider="anthropic")
+
+    assert type(model).__name__ == "ChatAnthropic"
+    assert model.temperature is None
+    assert model.max_tokens > 1024 + 4000  # room for thinking
+    assert model.default_headers == {"anthropic-workspace-id": "wrkspc_test"}
+    assert model.model != judge.model

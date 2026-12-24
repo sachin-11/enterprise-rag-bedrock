@@ -15,12 +15,22 @@ class Settings(BaseModel):
     opensearch_endpoint: str = os.getenv("OPENSEARCH_ENDPOINT", "")
     cohere_api_key: str = os.getenv("COHERE_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    # "openai" (default, existing behavior) or "bedrock" (Converse API).
+    # "openai" (default, existing behavior), "bedrock" (Converse API) or
+    # "anthropic" (Claude API directly).
     llm_provider: str = os.getenv("LLM_PROVIDER", "openai").lower()
     # Inference profile IDs (e.g. "us.anthropic.claude-sonnet-...") or model
     # IDs enabled in the account's Bedrock model access.
     bedrock_fast_model_id: str = os.getenv("BEDROCK_FAST_MODEL_ID", "")
     bedrock_answer_model_id: str = os.getenv("BEDROCK_ANSWER_MODEL_ID", "")
+    anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
+    # Required when the key isn't scoped to one workspace; the API rejects the
+    # request without it.
+    anthropic_workspace_id: str = os.getenv("ANTHROPIC_WORKSPACE_ID", "")
+    anthropic_fast_model_id: str = os.getenv("ANTHROPIC_FAST_MODEL_ID", "claude-haiku-5-5")
+    anthropic_answer_model_id: str = os.getenv("ANTHROPIC_ANSWER_MODEL_ID", "claude-opus-5-6")
+    # Differs from the answer model on purpose: a model grading its own answers
+    # tends to favor them.
+    anthropic_judge_model_id: str = os.getenv("ANTHROPIC_JUDGE_MODEL_ID", "claude-sonnet-5-6")
     # "openai" (default, existing behavior) or "bedrock" (Titan Text Embeddings
     # v2). Switching changes the vector dimension, so it also switches to a
     # different OpenSearch index — documents must be re-ingested into it.

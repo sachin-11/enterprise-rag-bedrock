@@ -14,14 +14,28 @@ from langchain_core.messages import BaseMessage
 
 from app.core.config import settings
 
-LLMRole = Literal["fast", "answer"]
+# "judge" is used only by the offline evaluation.
+LLMRole = Literal["fast", "answer", "judge"]
 
-OPENAI_MODEL_IDS: dict[LLMRole, str] = {"fast": "gpt-5.4-mini", "answer": "gpt-5.4-mini"}
+OPENAI_MODEL_IDS: dict[LLMRole, str] = {
+    "fast": "gpt-5.4-mini",
+    "answer": "gpt-5.4-mini",
+    "judge": "gpt-5.4-mini",
+}
+# Current Claude models always think, and thinking counts against max_tokens.
+# Without this room a short cap can be used up before any answer is written.
+ANTHROPIC_THINKING_TOKENS = 8000
 
 
 def _model_id(role: LLMRole, provider: str) -> str:
     if provider == "bedrock":
         return settings.bedrock_answer_model_id if role == "answer" else settings.bedrock_fast_model_id
+    if provider == "anthropic":
+        return {
+            "fast": settings.anthropic_fast_model_id,
+            "answer": settings.anthropic_answer_model_id,
+            "judge": settings.anthropic_judge_model_id,
+        }[role]
     return OPENAI_MODEL_IDS[role]
 
 
@@ -36,6 +50,9 @@ def get_chat_llm(
 
     `provider` overrides LLM_PROVIDER — used by the eval script to keep its
     judge model fixed while the app under test switches providers.
+
+    `temperature` is ignored for "anthropic": current Claude models reject
+    sampling parameters.
     """
     provider = provider or settings.llm_provider
     if provider == "bedrock":
@@ -51,6 +68,20 @@ def get_chat_llm(
             region_name=settings.aws_region or None,
             temperature=temperature,
             max_tokens=max_tokens,
+        )
+
+    if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        workspace_id = settings.anthropic_workspace_id
+        return ChatAnthropic(
+            api_key=settings.anthropic_api_key,
+            model=_model_id(role, provider),
+            max_tokens=(max_tokens or 4096) + ANTHROPIC_THINKING_TOKENS,
+            # Short rewrites, grounded Q&A and yes/no grading; higher effort
+            # mostly adds latency and cost here.
+            reasoning_effort="low",
+            default_headers={"anthropic-workspace-id": workspace_id} if workspace_id else None,
         )
 
     from langchain_openai import ChatOpenAI
