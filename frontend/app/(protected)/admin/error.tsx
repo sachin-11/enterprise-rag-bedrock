@@ -16,10 +16,9 @@ export default function AdminError({ error, reset }: { error: Error & { digest?:
   return (
     <main className="flex min-h-0 flex-1 items-center justify-center px-6">
       <div className="max-w-md rounded-lg border border-red-200 bg-red-50 p-6 text-center">
-        <p className="text-sm font-medium text-red-800">Something went wrong loading the admin dashboard</p>
+        <p className="text-sm font-medium text-red-800">Something went wrong on the admin page</p>
         <p className="mt-2 text-xs text-red-600">
-          This can happen if the backend was recently updated but hasn&apos;t fully deployed yet. Try reloading in a
-          moment.
+          Please try again in a moment.
         </p>
         <button
           onClick={reset}

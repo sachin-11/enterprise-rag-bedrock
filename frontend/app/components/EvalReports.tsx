@@ -1,4 +1,5 @@
 import type { EvalReportSummary } from "../lib/admin";
+import { formatDate } from "../lib/format";
 import MarkdownContent from "./MarkdownContent";
 
 function formatCount(passed: number | null, total: number | null): string {
@@ -51,8 +52,8 @@ export function EvalReports({ reports }: { reports: EvalReportSummary[] }) {
 
             {!passed && <p className="mt-3 text-xs text-red-700">Gate failed: {report.gate_failures.join("; ")}</p>}
             {report.note && <p className="mt-2 text-xs text-gray-600">{report.note}</p>}
-            <p className="mt-1 text-[11px] text-gray-400">
-              {new Date(report.ran_at).toLocaleString()} · commit {report.git_commit} · graded by {report.judge_model}
+            <p className="mt-1 text-xs text-gray-500">
+              {formatDate(report.ran_at)} · graded by {report.judge_model}
             </p>
 
             {report.mistakes.length > 0 && (

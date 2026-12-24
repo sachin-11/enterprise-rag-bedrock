@@ -2,8 +2,11 @@ import logging
 from contextvars import Token
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from langsmith.utils import LangSmithError
 
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
@@ -77,6 +80,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(RateLimitMiddleware)
+
+
+@app.exception_handler(LangSmithError)
+@app.exception_handler(ClientError)
+@app.exception_handler(BotoCoreError)
+async def service_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """An AWS or LangSmith failure that no endpoint handled.
+
+    Left alone it would skip the CORS middleware, and the browser would report
+    a network error instead of this message.
+    """
+    logger.error("Unhandled service error in %s %s", request.method, request.url.path, exc_info=exc)
+    return JSONResponse(status_code=502, content={"detail": "This couldn't be loaded right now. Please try again."})
+
 
 app.include_router(health_router)
 app.include_router(auth_router)
