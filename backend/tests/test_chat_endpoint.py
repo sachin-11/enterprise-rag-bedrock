@@ -1,16 +1,7 @@
 import json
-import os
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-
-os.environ.setdefault("AWS_REGION", "us-east-1")
-os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
-os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
-os.environ.setdefault("S3_BUCKET_NAME", "test-bucket")
-os.environ.setdefault("BEDROCK_KB_ID", "test-kb")
-os.environ.setdefault("OPENSEARCH_ENDPOINT", "https://example.us-east-1.aoss.amazonaws.com")
-os.environ.setdefault("COHERE_API_KEY", "test-cohere-key")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -399,3 +390,33 @@ def test_knowledge_gaps_use_strong_sources_and_fall_back_for_older_runs(monkeypa
     gaps = {gap.query for gap in admin_service.get_knowledge_gaps("tenant-a")}
 
     assert gaps == {"weak matches only", "old gap"}
+
+
+@pytest.mark.parametrize(
+    ("sampled", "blocked", "scored"), [(True, False, True), (False, False, False), (True, True, False)]
+)
+def test_only_sampled_unblocked_answers_are_scored_with_full_evidence(monkeypatch, sampled, blocked, scored):
+    _as_user("tenant-a")
+    run = SimpleNamespace(id="run-1", extra={})
+    calls = []
+
+    async def _record(**kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr("app.api.chat.get_current_run_tree", lambda: run)
+    monkeypatch.setattr("app.api.chat.online_eval_service.should_sample", lambda: sampled)
+    monkeypatch.setattr("app.api.chat.online_eval_service.score_answer", _record)
+    monkeypatch.setattr(
+        "app.api.chat.check_content",
+        lambda text, source: SimpleNamespace(intervened=blocked and source == "OUTPUT", output_text="Blocked."),
+    )
+
+    events = _parse_sse(client.post("/chat/query", json={"query": "What was Q1 revenue?"}).text)
+
+    assert run.extra["metadata"].get("online_eval", False) is sampled
+    assert len(calls) == scored
+    if scored:
+        assert calls[0]["tenant_id"] == "tenant-a" and calls[0]["run_id"] == "run-1"
+        assert calls[0]["evidence"] == FAKE_KB["tenant-a"]
+    if blocked:
+        assert [e["text"] for e in events if e["type"] == "token"] == ["Blocked."]

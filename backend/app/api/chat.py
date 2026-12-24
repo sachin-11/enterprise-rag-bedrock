@@ -20,7 +20,7 @@ from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
 from app.models.chat import ChatQueryRequest, FeedbackRequest, SourceCitation
 from app.models.user import MessageResponse
-from app.services import cache_service, error_watchdog_service
+from app.services import cache_service, error_watchdog_service, online_eval_service
 from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
 from app.services.conversation_repository import (
     append_message,
@@ -121,6 +121,7 @@ async def _run_rag_pipeline(
     history_summary: str = "",
     use_cache: bool = True,
     on_evidence: Optional[Callable[[list[KBRetrievalResult], list[KBRetrievalResult]], None]] = None,
+    trace_metadata: Optional[dict] = None,
 ) -> AsyncIterator[tuple[str, object]]:
     """The retrieval + generation pipeline, as one connected LangSmith trace.
 
@@ -145,10 +146,10 @@ async def _run_rag_pipeline(
                                                 downvote as false positives.
       - ("sources", list[SourceCitation])   — once, before generation starts
       - ("token", str)                       — repeatedly, as text streams in
-      - ("guardrail", str)                   — once, if the INPUT guardrail
-                                                intervened (no sources/tokens
-                                                follow — this is the whole
-                                                response)
+      - ("guardrail", str)                   — once, if the INPUT or OUTPUT
+                                                guardrail intervened (this is
+                                                the whole answer; no tokens
+                                                follow)
       - ("error", str)                       — once, on a retrieval/generation
                                                 failure. Yielded rather than
                                                 raised as HTTPException
@@ -182,12 +183,12 @@ async def _run_rag_pipeline(
     than a real per-token stream, since there's no live generation to
     stream from.
 
-    use_cache / on_evidence exist for offline evaluation (app/evaluation):
-    a cached answer would score an older pipeline, and the "sources" event
+    use_cache / on_evidence exist for evaluation (app/evaluation, and
+    app/services/online_eval_service.py for on_evidence): a cached answer would score an older pipeline, and the "sources" event
     only carries truncated excerpts. on_evidence receives the authorized
     (retrieved, reranked) chunks with their full text. It is a callback, not
     another yielded event, so chunk text is never added to the client stream
-    or to the trace output.
+    or to the trace output. trace_metadata is added to the run's metadata.
     """
     # Tags this trace with tenant_id/user_id so the admin dashboard
     # (app/services/admin_service.py) can filter LangSmith runs by
@@ -203,6 +204,7 @@ async def _run_rag_pipeline(
                 "role": context.role.value,
                 "channel": context.channel.value,
                 "correlation_id": context.correlation_id,
+                **(trace_metadata or {}),
             }
         )
         yield "run_id", str(run.id)
@@ -331,7 +333,7 @@ async def _run_rag_pipeline(
         return
     output_check = await run_in_threadpool(check_content, answer_text, "OUTPUT")
     if output_check.intervened:
-        yield "token", output_check.output_text
+        yield "guardrail", output_check.output_text
         return
 
     # Last-resort net: catches credentials/secrets/govt-ID patterns that
@@ -449,6 +451,9 @@ async def chat_query(
     # a generator can't hand a value back to its caller directly, and this
     # needs to survive past the response's own return.
     watchdog_state = {"had_error": False, "error_detail": "", "run_id": None}
+    # Same idea for the online eval. Only a sampled answer fills these in.
+    online_eval_sampled = plan.route is RouteType.RAG and online_eval_service.should_sample()
+    online_eval_args: dict = {}
 
     async def event_stream() -> AsyncIterator[str]:
         yield _sse({"type": "conversation", "conversation_id": conversation_id})
@@ -466,6 +471,12 @@ async def chat_query(
         sources: list[SourceCitation] = []
         run_id: str | None = None
         had_error = False
+        blocked = False
+        evidence: list[KBRetrievalResult] | None = None  # stays None on a cache hit
+
+        def keep_evidence(_retrieved: list[KBRetrievalResult], used: list[KBRetrievalResult]) -> None:
+            nonlocal evidence
+            evidence = used
 
         async for kind, data in _run_rag_pipeline(
             payload.query,
@@ -473,6 +484,8 @@ async def chat_query(
             kb_id,
             context,
             history_summary,
+            on_evidence=keep_evidence if online_eval_sampled else None,
+            trace_metadata={online_eval_service.SAMPLED_TAG: True} if online_eval_sampled else None,
         ):
             if kind == "run_id":
                 run_id = data
@@ -485,6 +498,7 @@ async def chat_query(
                 collected_text.append(data)
                 yield _sse({"type": "token", "text": data})
             elif kind == "guardrail":
+                blocked = True
                 collected_text = [data]
                 yield _sse({"type": "token", "text": data})
             elif kind == "error":
@@ -497,6 +511,15 @@ async def chat_query(
             return
 
         answer_text = "".join(collected_text)
+        if evidence is not None and run_id and not blocked:
+            online_eval_args.update(
+                tenant_id=tenant_id,
+                run_id=run_id,
+                question=payload.query,
+                answer=answer_text,
+                evidence=evidence,
+                earlier_messages=chat_history[-2:],
+            )
 
         await run_in_threadpool(append_message, context, conversation_id, "user", payload.query, [])
         await run_in_threadpool(append_message, context, conversation_id, "assistant", answer_text, sources, run_id)
@@ -521,8 +544,13 @@ async def chat_query(
             watchdog_state["error_detail"],
         )
 
+    async def _after_response() -> None:
+        await _investigate_if_needed()
+        if online_eval_args:
+            await online_eval_service.score_answer(**online_eval_args)
+
     return StreamingResponse(
-        event_stream(), media_type="text/event-stream", background=BackgroundTask(_investigate_if_needed)
+        event_stream(), media_type="text/event-stream", background=BackgroundTask(_after_response)
     )
 
 

@@ -11,6 +11,7 @@ from app.models.admin import (
     EvalResponse,
     FeedbackTrendResponse,
     KnowledgeGapsResponse,
+    LiveQualityResponse,
     MembersResponse,
     OrgMemberRow,
     OrgStatsResponse,
@@ -210,6 +211,13 @@ async def get_eval(current_user: RequestContext = Depends(require_admin_context)
     history = await run_in_threadpool(eval_service.get_eval_history)
     latest_rows = await run_in_threadpool(eval_service.get_latest_eval_rows)
     return EvalResponse(history=history, latest_rows=latest_rows)
+
+
+@router.get("/live-quality", response_model=LiveQualityResponse)
+async def get_live_quality(
+    days: int = 7, current_user: RequestContext = Depends(require_admin_context)
+) -> LiveQualityResponse:
+    return await run_in_threadpool(admin_service.get_live_quality, current_user.tenant_id, days)
 
 
 @router.get("/audit-log", response_model=AuditLogResponse)

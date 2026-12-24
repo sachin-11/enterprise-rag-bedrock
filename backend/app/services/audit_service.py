@@ -40,6 +40,7 @@ ACTION_COPILOT_NOTIFIED = "copilot_notified"
 ACTION_AUTO_RETRY_SUCCEEDED = "auto_retry_succeeded"
 ACTION_AUTO_RETRY_EXHAUSTED = "auto_retry_exhausted"
 ACTION_AUTO_INVESTIGATION_SKIPPED = "auto_investigation_skipped"
+ACTION_QUALITY_ALERT = "quality_alert"
 
 # Actor identity used for audit entries the error watchdog writes on its
 # own, with no human admin involved (app/services/error_watchdog_service.py).

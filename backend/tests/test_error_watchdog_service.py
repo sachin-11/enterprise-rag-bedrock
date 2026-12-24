@@ -1,7 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
-from app.services import error_watchdog_service
+from app.services import error_watchdog_service, notification_service
 from app.services.auth_service import OrgMember
 
 
@@ -28,7 +28,7 @@ def test_succeeds_on_a_later_attempt_sends_no_email(monkeypatch):
     monkeypatch.setattr("app.api.chat.run_pipeline_once", run_pipeline_mock)
 
     send_mock = MagicMock()
-    monkeypatch.setattr(error_watchdog_service.email_service, "send_admin_notification_email", send_mock)
+    monkeypatch.setattr(notification_service.email_service, "send_admin_notification_email", send_mock)
     log_event_mock = MagicMock()
     monkeypatch.setattr(error_watchdog_service.audit_service, "log_event", log_event_mock)
 
@@ -65,9 +65,9 @@ def test_exhausts_retries_notifies_every_enabled_admin(monkeypatch):
         OrgMember(user_id="u3", email="disabled-admin@org-a.com", enabled=False, status="CONFIRMED", is_admin=True),
         OrgMember(user_id="u4", email="member@org-a.com", enabled=True, status="CONFIRMED", is_admin=False),
     ]
-    monkeypatch.setattr(error_watchdog_service.auth_service, "list_org_members", MagicMock(return_value=members))
+    monkeypatch.setattr(notification_service.auth_service, "list_org_members", MagicMock(return_value=members))
     send_mock = MagicMock()
-    monkeypatch.setattr(error_watchdog_service.email_service, "send_admin_notification_email", send_mock)
+    monkeypatch.setattr(notification_service.email_service, "send_admin_notification_email", send_mock)
     log_event_mock = MagicMock()
     monkeypatch.setattr(error_watchdog_service.audit_service, "log_event", log_event_mock)
 

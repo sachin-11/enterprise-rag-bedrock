@@ -8,7 +8,7 @@ Deliberately event-driven, not a scheduled poller: it only ever does work
 in response to an actual failure, so cost scales with real problems, not
 with a check interval. Deliberately separate from copilot_service.py (the
 on-demand admin co-pilot) — different trigger, different cost/safety
-constraints — though both share run_pipeline_once/email_service/audit_service.
+constraints — though both share run_pipeline_once and audit_service.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.core.config import settings
 from app.core.llm import get_chat_llm, message_text
 from app.core.request_context import build_internal_request_context
-from app.services import audit_service, auth_service, email_service
+from app.services import audit_service
+from app.services.notification_service import notify_org_admins
 
 logger = logging.getLogger(__name__)
 
@@ -131,21 +132,7 @@ async def investigate_error(
 
     explanation = await _compose_notification(query, last_error, attempts)
 
-    members = await run_in_threadpool(auth_service.list_org_members, tenant_id)
-    admin_emails = [m.email for m in members if m.is_admin and m.enabled]
-
-    notified: list[str] = []
-    for admin_email in admin_emails:
-        try:
-            await run_in_threadpool(
-                email_service.send_admin_notification_email,
-                admin_email,
-                f"Recurring failure: {query[:60]}",
-                explanation,
-            )
-            notified.append(admin_email)
-        except email_service.EmailSendError as exc:
-            logger.warning("Watchdog notification email to %s failed: %s", admin_email, exc)
+    notified = await notify_org_admins(tenant_id, f"Recurring failure: {query[:60]}", explanation)
 
     await run_in_threadpool(
         audit_service.log_event,

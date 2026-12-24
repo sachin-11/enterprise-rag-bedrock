@@ -89,6 +89,12 @@ class Settings(BaseModel):
     # if it proves too costly/noisy in practice) without touching the
     # on-demand admin co-pilot, which is a separate code path.
     error_watchdog_enabled: bool = os.getenv("ERROR_WATCHDOG_ENABLED", "true").lower() == "true"
+    # Share of live answers scored by an LLM judge (app/services/online_eval_service.py).
+    # 0 turns it off; each scored answer costs one extra model call.
+    online_eval_sample_rate: float = float(os.getenv("ONLINE_EVAL_SAMPLE_RATE", "0"))
+    online_eval_max_per_day: int = int(os.getenv("ONLINE_EVAL_MAX_PER_DAY", "200"))
+    # Blank uses LLM_PROVIDER. Another provider also receives the retrieved document text.
+    online_eval_judge_provider: str = os.getenv("ONLINE_EVAL_JUDGE_PROVIDER", "").lower()
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     redis_connect_timeout_seconds: float = float(os.getenv("REDIS_CONNECT_TIMEOUT_SECONDS", "1"))
     redis_socket_timeout_seconds: float = float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "1"))

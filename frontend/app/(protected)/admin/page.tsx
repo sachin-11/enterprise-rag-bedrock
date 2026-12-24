@@ -10,6 +10,7 @@ import {
   getEvalResults,
   getFeedbackTrend,
   getKnowledgeGaps,
+  getLiveQuality,
   getOrgMembers,
   getOrgStats,
   getRecentErrors,
@@ -28,6 +29,7 @@ import {
   type FeedbackTrendPoint,
   type InviteResult,
   type KnowledgeGapRow,
+  type LiveQuality,
   type OrgMember,
   type OrgStats,
   type RetryResult,
@@ -55,6 +57,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   auto_retry_succeeded: "auto-watchdog retried a failed query and it now succeeds",
   auto_retry_exhausted: "auto-watchdog retried a failed query, still failing, notified admins",
   auto_investigation_skipped: "auto-watchdog skipped (another investigation ran recently)",
+  quality_alert: "found that live answer quality had dropped",
 };
 
 type MemberRowState = "idle" | "working" | "error";
@@ -78,6 +81,11 @@ function formatCost(value: number | null | undefined): string {
 function formatSeconds(value: number | null | undefined): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return `${value.toFixed(2)}s`;
+}
+
+function formatPercent(value: number | null | undefined): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "—";
+  return `${(value * 100).toFixed(0)}%`;
 }
 
 function formatScore(value: number | null | undefined): string {
@@ -110,6 +118,7 @@ export default function AdminPage() {
   const [watchdogStats, setWatchdogStats] = useState<WatchdogStats | null>(null);
   const [evalResult, setEvalResult] = useState<EvalResult | null>(null);
   const [feedbackTrend, setFeedbackTrend] = useState<FeedbackTrendPoint[] | null>(null);
+  const [liveQuality, setLiveQuality] = useState<LiveQuality | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [memberRowStates, setMemberRowStates] = useState<Record<string, MemberRowState>>({});
@@ -147,7 +156,8 @@ export default function AdminPage() {
       getWatchdogStats(AUDIT_LOG_DAYS),
       getEvalResults(),
       getFeedbackTrend(),
-    ]).then(([statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR]) => {
+      getLiveQuality(DAYS),
+    ]).then(([statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR, liveR]) => {
       if (statsR.status === "fulfilled") setStats(statsR.value);
       if (errorsR.status === "fulfilled") setErrors(errorsR.value);
       if (membersR.status === "fulfilled") setMembers(membersR.value);
@@ -156,8 +166,9 @@ export default function AdminPage() {
       if (watchdogR.status === "fulfilled") setWatchdogStats(watchdogR.value);
       if (evalR.status === "fulfilled") setEvalResult(evalR.value);
       if (feedbackTrendR.status === "fulfilled") setFeedbackTrend(feedbackTrendR.value);
+      if (liveR.status === "fulfilled") setLiveQuality(liveR.value);
 
-      const failures = [statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR].filter(
+      const failures = [statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR, liveR].filter(
         (result): result is PromiseRejectedResult => result.status === "rejected",
       );
       if (failures.length > 0) {
@@ -722,6 +733,68 @@ export default function AdminPage() {
                 );
               })}
             </div>
+          )}
+        </section>
+
+        {/* Live answer quality */}
+        <section className="mb-8">
+          <h2 className="mb-1 text-sm font-semibold text-gray-900">Live answer quality</h2>
+          <p className="mb-3 text-xs text-gray-500">
+            A sample of real answers from the last {DAYS} days, checked by an LLM judge against the documents they
+            used. The judge can be wrong, so read a flagged answer before acting on it.
+          </p>
+
+          {liveQuality === null && !loadError && (
+            <div className="h-14 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
+          )}
+
+          {liveQuality !== null && liveQuality.scored_count === 0 && (
+            <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center">
+              <p className="text-sm text-gray-500">
+                {liveQuality.sample_rate > 0
+                  ? `No answers checked yet. ${formatPercent(liveQuality.sample_rate)} of new answers will be.`
+                  : "Live checks are off. Set ONLINE_EVAL_SAMPLE_RATE on the backend to turn them on."}
+              </p>
+            </div>
+          )}
+
+          {liveQuality !== null && liveQuality.scored_count > 0 && (
+            <>
+              <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  { label: "Answers checked", value: String(liveQuality.scored_count) },
+                  { label: "Supported by documents", value: formatPercent(liveQuality.grounded_rate) },
+                  { label: "Addressed the question", value: formatPercent(liveQuality.relevant_rate) },
+                  { label: "Gave the requested fact", value: formatPercent(liveQuality.answered_rate) },
+                ].map((card) => (
+                  <div key={card.label} className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{card.label}</p>
+                    <p className="mt-1 text-xl font-semibold text-gray-900">{card.value}</p>
+                  </div>
+                ))}
+              </div>
+
+              {liveQuality.flagged.length > 0 && (
+                <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-sm">
+                  {liveQuality.flagged.map((row) => (
+                    <div key={row.langsmith_url} className="px-4 py-3">
+                      <p className="text-sm font-medium text-gray-900">{row.question}</p>
+                      <ul className="mt-1 list-disc pl-4 text-xs text-red-600">
+                        {row.issues.map((issue, index) => (
+                          <li key={index}>{issue}</li>
+                        ))}
+                      </ul>
+                      <p className="mt-1 text-xs text-gray-400">
+                        {new Date(row.start_time).toLocaleString()} ·{" "}
+                        <a href={row.langsmith_url} target="_blank" rel="noreferrer" className="underline">
+                          View trace
+                        </a>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </section>
 

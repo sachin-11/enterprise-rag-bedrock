@@ -1,6 +1,7 @@
-import logging
 import io
 import json
+import logging
+import threading
 
 import pytest
 
@@ -122,3 +123,27 @@ def test_sidecar_key_accepts_only_this_bucket_and_tenant(monkeypatch, uri, allow
     monkeypatch.setattr("app.services.retrieval.authorizer.settings.s3_bucket_name", "test-bucket")
     monkeypatch.setattr("app.services.retrieval.authorizer.settings.aws_region", "us-east-1")
     assert _sidecar_key(uri, "a") == ("a/doc-1/my doc.pdf.metadata.json" if allowed else None)
+
+
+def test_acl_reads_run_in_parallel_once_per_document_and_keep_order(monkeypatch):
+    monkeypatch.setattr("app.services.retrieval.authorizer.settings.s3_bucket_name", "test-bucket")
+    all_started = threading.Barrier(3, timeout=5)  # breaks unless the 3 reads overlap
+    reads = []
+
+    def _read(key):
+        reads.append(key)
+        all_started.wait()
+        if "broken" in key:
+            raise RuntimeError("S3 unavailable")
+        return {"tenant_id": "a", "uploaded_by": "bob" if "private" in key else "alice", "shared_with": []}
+
+    monkeypatch.setattr("app.services.retrieval.authorizer._current_acl", _read)
+    chunks = [
+        KBRetrievalResult(f"{doc}-{i}", "text", 0.9, "doc.pdf", {}, f"s3://test-bucket/a/{doc}/doc.pdf")
+        for i, doc in enumerate(["mine", "private", "broken", "mine"])
+    ]
+
+    kept = filter_current_document_acl(chunks, _context("a", "alice"))
+
+    assert [chunk.chunk_id for chunk in kept] == ["mine-0", "mine-3"]
+    assert len(reads) == 3

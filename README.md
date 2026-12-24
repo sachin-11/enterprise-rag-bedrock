@@ -178,6 +178,10 @@ Security passed 13/13 before and after. These are small synthetic sets over a 12
 - `tests/test_evaluation.py` runs the access attacks offline against a vector store that ignores its filter, so only the app's own ACL checks are protecting the data.
 - The eval corpus contains one deliberately poisoned document. Prefer a non-production Knowledge Base.
 
+### Live answers
+
+Set `ONLINE_EVAL_SAMPLE_RATE` (for example `0.05`) to have an LLM judge check that share of real answers after they are sent: are they supported by the retrieved text, do they address the question, and do they give the requested fact. Scores are stored as LangSmith feedback and shown on the admin dashboard, and admins are emailed when fewer than 80% of the last 20 checked answers are supported. It is off by default, costs one model call per checked answer, and stops at `ONLINE_EVAL_MAX_PER_DAY`. The cap and alert window are per process and reset on restart.
+
 ## Retrieval architecture
 
 `/chat/query` retrieves context through the authorized retrieval gateway backed by the **Bedrock Knowledge Base** (`retrieve_from_kb` in `bedrock_kb_service.py`); chunking, embedding, and indexing happen inside Bedrock when you call `POST /documents/sync-kb`. The configured KB reported `ACTIVE` and `MANAGED` in a read-only check on 13 October 2026. See [Retrieval isolation](#retrieval-isolation-tenant--per-document-sharing) above for tenant and sharing scoping.
