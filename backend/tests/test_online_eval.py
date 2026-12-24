@@ -120,18 +120,26 @@ def test_dashboard_reads_only_sampled_runs_of_the_tenant(monkeypatch):
         ]
 
     client = MagicMock()
-    client.list_runs.return_value = iter([good, bad, unscored, other])
+    outputs = [
+        SimpleNamespace(id=row.id, outputs={"output": [["run_id", "x"], ["sources", []], ["token", text]]})
+        for row, text in ((good, "good answer"), (bad, "bad answer"))
+    ]
+    client.list_runs.side_effect = [iter([good, bad, unscored, other]), iter(outputs)]
     client.list_feedback.return_value = iter(feedback(good, 1) + feedback(bad, 0, '["25 days"]'))
     monkeypatch.setattr(admin_service, "_langsmith_client", lambda: client)
 
     result = admin_service.get_live_quality("org-a")
 
-    assert '"org-a"' in client.list_runs.call_args.kwargs["filter"]
+    assert '"org-a"' in client.list_runs.call_args_list[0].kwargs["filter"]
     assert str(other.id) not in client.list_feedback.call_args.kwargs["run_ids"]
     assert (result.scored_count, result.grounded_rate, result.relevant_rate, result.answered_rate) == (2, 0.5, 1.0, 1.0)
-    assert [(row.question, row.issues) for row in result.flagged] == [
-        ("bad", ["Not supported by the documents: 25 days"])
+    # Only the scored runs' answers are read, and the flagged one is listed first.
+    assert set(client.list_runs.call_args_list[1].kwargs["id"]) == {str(good.id), str(bad.id)}
+    assert [(row.question, row.answer, row.grounded, row.issues) for row in result.answers] == [
+        ("bad", "bad answer", False, ["Not supported by the documents: 25 days"]),
+        ("good", "good answer", True, []),
     ]
+    assert result.answers[0].langsmith_url == "https://smith.langchain.com/r"
 
 
 def test_dashboard_without_scores_shows_none_not_zero(monkeypatch):

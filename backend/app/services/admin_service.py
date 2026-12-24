@@ -25,9 +25,9 @@ from app.core.config import settings
 from app.models.admin import (
     ErrorRow,
     FeedbackTrendPoint,
-    FlaggedAnswerRow,
     KnowledgeGapRow,
     LatencyBucketRow,
+    LiveAnswerRow,
     LiveQualityResponse,
     OrgStatsResponse,
     WatchdogStatsResponse,
@@ -379,7 +379,21 @@ def get_knowledge_gaps(tenant_id: str, days: int = 30, limit: int = 20) -> list[
     ]
 
 
-def get_live_quality(tenant_id: str, days: int = 7, flagged_limit: int = 10) -> LiveQualityResponse:
+def _answer_texts(client: Client, run_ids: list[str]) -> dict[str, str]:
+    """Reads outputs for only these runs: they also hold the sources, so are large."""
+    if not run_ids:
+        return {}
+    rows = client.list_runs(
+        project_name=settings.langsmith_project, id=run_ids, select=["id", "outputs"], limit=len(run_ids)
+    )
+    # The pipeline is a generator, so its output is the list of (kind, payload) events.
+    return {
+        str(row.id): "".join(data for kind, data in (row.outputs or {}).get("output") or [] if kind == "token")
+        for row in rows
+    }
+
+
+def get_live_quality(tenant_id: str, days: int = 7, limit: int = 20) -> LiveQualityResponse:
     """Scores that online_eval_service attached to a sample of live answers."""
     client = _langsmith_client()
     rows = islice(
@@ -409,22 +423,13 @@ def get_live_quality(tenant_id: str, days: int = 7, flagged_limit: int = 10) -> 
         values = [s[key] for s in scores.values() if key in s]
         return sum(values) / len(values) if values else None
 
-    flagged = []
+    issues: dict[str, list[str]] = {}
     for run_id, score in scores.items():
-        issues = [f"Not supported by the documents: {claim}" for claim in unsupported.get(run_id, [])]
+        issues[run_id] = [f"Not supported by the documents: {claim}" for claim in unsupported.get(run_id, [])]
         if score.get(RELEVANT_KEY) is False:
-            issues.append("Does not address the question")
-        if issues:
-            row = sampled[run_id]
-            flagged.append(
-                FlaggedAnswerRow(
-                    question=(row.inputs or {}).get("query", ""),
-                    issues=issues,
-                    start_time=row.start_time,
-                    langsmith_url=f"{LANGSMITH_APP_BASE_URL}{row.app_path or ''}",
-                )
-            )
-    flagged.sort(key=lambda item: item.start_time, reverse=True)
+            issues[run_id].append("Does not address the question")
+    shown = sorted(scores, key=lambda run_id: (bool(issues[run_id]), sampled[run_id].start_time), reverse=True)[:limit]
+    answers = _answer_texts(client, shown)
 
     return LiveQualityResponse(
         sample_rate=settings.online_eval_sample_rate,
@@ -432,7 +437,19 @@ def get_live_quality(tenant_id: str, days: int = 7, flagged_limit: int = 10) -> 
         grounded_rate=rate(GROUNDED_KEY),
         relevant_rate=rate(RELEVANT_KEY),
         answered_rate=rate(ANSWERED_KEY),
-        flagged=flagged[:flagged_limit],
+        answers=[
+            LiveAnswerRow(
+                question=(sampled[run_id].inputs or {}).get("query", ""),
+                answer=answers.get(run_id, ""),
+                grounded=scores[run_id].get(GROUNDED_KEY),
+                relevant=scores[run_id].get(RELEVANT_KEY),
+                answered=scores[run_id].get(ANSWERED_KEY),
+                issues=issues[run_id],
+                start_time=sampled[run_id].start_time,
+                langsmith_url=f"{LANGSMITH_APP_BASE_URL}{sampled[run_id].app_path or ''}",
+            )
+            for run_id in shown
+        ],
     )
 
 

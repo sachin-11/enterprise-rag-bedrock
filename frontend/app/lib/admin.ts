@@ -97,8 +97,12 @@ export interface EvalResult {
   latest_rows: EvalQuestionRow[];
 }
 
-export interface FlaggedAnswerRow {
+export interface LiveAnswerRow {
   question: string;
+  answer: string;
+  grounded: boolean | null;
+  relevant: boolean | null;
+  answered: boolean | null;
   issues: string[];
   start_time: string;
   langsmith_url: string;
@@ -110,7 +114,7 @@ export interface LiveQuality {
   grounded_rate: number | null;
   relevant_rate: number | null;
   answered_rate: number | null;
-  flagged: FlaggedAnswerRow[];
+  answers?: LiveAnswerRow[]; // missing until the backend with this field is deployed
 }
 
 export interface FeedbackTrendPoint {

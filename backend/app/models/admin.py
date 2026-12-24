@@ -91,8 +91,13 @@ class WatchdogStatsResponse(BaseModel):
     emails_sent_count: int
 
 
-class FlaggedAnswerRow(BaseModel):
+class LiveAnswerRow(BaseModel):
     question: str
+    answer: str
+    # None means the judge's score is missing, which is not the same as a fail.
+    grounded: bool | None
+    relevant: bool | None
+    answered: bool | None
     issues: list[str]
     start_time: datetime
     langsmith_url: str
@@ -105,7 +110,7 @@ class LiveQualityResponse(BaseModel):
     grounded_rate: float | None
     relevant_rate: float | None
     answered_rate: float | None
-    flagged: list[FlaggedAnswerRow]
+    answers: list[LiveAnswerRow]  # flagged ones first, then newest first
 
 
 class EvalRunSummary(BaseModel):

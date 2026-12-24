@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import MarkdownContent from "../../components/MarkdownContent";
 import { useAuth } from "../../context/AuthProvider";
 import {
   demoteFromAdmin,
@@ -91,6 +92,15 @@ function formatPercent(value: number | null | undefined): string {
 function formatScore(value: number | null | undefined): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
   return value.toFixed(2);
+}
+
+function LiveCheck({ label, passed }: { label: string; passed: boolean | null }) {
+  const color = passed === null ? "text-gray-400" : passed ? "text-green-700" : "text-red-600";
+  return (
+    <span className={color}>
+      {label}: {passed === null ? "not scored" : passed ? "Yes" : "No"}
+    </span>
+  );
 }
 
 // Below this, a ragas score reads as a real quality problem rather than
@@ -774,25 +784,45 @@ export default function AdminPage() {
                 ))}
               </div>
 
-              {liveQuality.flagged.length > 0 && (
-                <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white shadow-sm">
-                  {liveQuality.flagged.map((row) => (
-                    <div key={row.langsmith_url} className="px-4 py-3">
-                      <p className="text-sm font-medium text-gray-900">{row.question}</p>
-                      <ul className="mt-1 list-disc pl-4 text-xs text-red-600">
-                        {row.issues.map((issue, index) => (
-                          <li key={index}>{issue}</li>
-                        ))}
-                      </ul>
-                      <p className="mt-1 text-xs text-gray-400">
-                        {new Date(row.start_time).toLocaleString()} ·{" "}
-                        <a href={row.langsmith_url} target="_blank" rel="noreferrer" className="underline">
-                          View trace
-                        </a>
-                      </p>
-                    </div>
-                  ))}
-                </div>
+              {(liveQuality.answers ?? []).length > 0 && (
+                <>
+                  <p className="mb-2 text-xs font-medium text-gray-700">
+                    Recent questions (flagged answers first, up to 20)
+                  </p>
+                  <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white shadow-sm">
+                    {(liveQuality.answers ?? []).map((row) => (
+                      <li key={row.langsmith_url} className="px-4 py-3">
+                        <p className="text-sm font-medium text-gray-900">{row.question}</p>
+                        <div className="mt-1 text-xs text-gray-600">
+                          <MarkdownContent content={row.answer} />
+                        </div>
+                        {row.issues.length > 0 && (
+                          <ul className="mt-1 list-disc pl-4 text-xs text-red-600">
+                            {row.issues.map((issue, index) => (
+                              <li key={index}>{issue}</li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="mt-2 flex flex-wrap gap-3 text-[11px]">
+                          <LiveCheck label="Supported by documents" passed={row.grounded} />
+                          <LiveCheck label="Addressed the question" passed={row.relevant} />
+                          <LiveCheck label="Gave the requested fact" passed={row.answered} />
+                        </div>
+                        <p className="mt-1 text-xs text-gray-400">
+                          {new Date(row.start_time).toLocaleString()} ·{" "}
+                          <a
+                            href={row.langsmith_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-blue-600 underline hover:text-blue-700"
+                          >
+                            View in LangSmith
+                          </a>
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </>
           )}
@@ -889,7 +919,9 @@ export default function AdminPage() {
                 {evalResult.latest_rows.map((row, index) => (
                   <li key={index} className="px-4 py-3">
                     <p className="text-sm font-medium text-gray-900">{row.question}</p>
-                    <p className="mt-1 text-xs text-gray-600">{row.answer}</p>
+                    <div className="mt-1 text-xs text-gray-600">
+                      <MarkdownContent content={row.answer} />
+                    </div>
                     <p className="mt-1 text-xs text-gray-400">Reference: {row.reference}</p>
                     <div className="mt-2 flex flex-wrap gap-3 text-[11px]">
                       <span className={evalScoreClass(row.faithfulness)}>Faithfulness {formatScore(row.faithfulness)}</span>
