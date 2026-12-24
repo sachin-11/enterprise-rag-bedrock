@@ -59,6 +59,9 @@ from app.evaluation.dataset import (  # noqa: E402
 )
 from app.evaluation.metrics import mean  # noqa: E402
 
+# Tune settings on "dev" only. "holdout" exists to check a finished change, and
+# stops being evidence the moment something is tuned against it.
+QA_DATASETS = {"dev": "test_qa.json", "holdout": "holdout_qa.json"}
 RAGAS_COLUMNS = ["faithfulness", "answer_relevancy", "context_precision", "context_recall"]
 RETRIEVAL_COLUMNS = [
     "retrieved_recall",
@@ -145,7 +148,7 @@ async def run_cases(suites: set[str], args: argparse.Namespace) -> tuple[list[di
 
     quality_rows: list[dict] = []
     if "quality" in suites:
-        cases = [c for c in load_qa_cases() if args.category in (None, c.category)][: args.limit]
+        cases = [c for c in load_qa_cases(EVAL_DIR / QA_DATASETS[args.dataset]) if args.category in (None, c.category)][: args.limit]
         judge = get_chat_llm("judge", temperature=0.0, provider=args.judge_provider)
         print(f"Quality: {len(cases)} case(s)")
         quality_rows = await asyncio.gather(
@@ -261,6 +264,7 @@ def run_config(args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         "label": args.label,
+        "dataset": args.dataset,
         "git_commit": git("rev-parse", "HEAD"),
         "git_dirty": bool(git("status", "--porcelain")),
         "llm_provider": settings.llm_provider,
@@ -343,6 +347,7 @@ def main() -> int:
     sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=["all", "router", "quality", "security"], default="all")
+    parser.add_argument("--dataset", choices=list(QA_DATASETS), default="dev", help="Quality suite: which cases")
     parser.add_argument("--category", help="Quality suite: only this category, e.g. unanswerable")
     parser.add_argument("--limit", type=_positive_int, help="Quality suite: only the first N cases")
     parser.add_argument("--skip-ragas", action="store_true", help="Skip ragas, the slowest and costliest part")

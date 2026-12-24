@@ -9,6 +9,7 @@ import pytest
 from app.evaluation import judge, runner
 from app.evaluation.dataset import (
     CORPUS_DIR,
+    EVAL_DIR,
     EVAL_MEMBER,
     EVAL_TENANT,
     Evidence,
@@ -35,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.run_eval import evaluate_router, has_failures, summarize_quality  # noqa: E402
 from scripts.seed_eval_corpus import object_key, sidecar  # noqa: E402
 
+ALL_QA_CASES = [*load_qa_cases(), *load_qa_cases(EVAL_DIR / "holdout_qa.json")]
 MANIFEST = {doc.file: doc for doc in load_corpus_manifest()}
 
 
@@ -46,7 +48,7 @@ def _chunk(text: str, doc: str = "a.md") -> KBRetrievalResult:
 
 
 def test_every_label_is_a_verbatim_quote_the_case_identity_may_read():
-    for case in load_qa_cases():
+    for case in ALL_QA_CASES:
         for item in case.evidence:
             doc = MANIFEST[item.doc]
             assert contains((CORPUS_DIR / item.doc).read_text(encoding="utf-8"), item.quote), (case.id, item)
@@ -54,7 +56,7 @@ def test_every_label_is_a_verbatim_quote_the_case_identity_may_read():
 
 
 def test_case_ids_are_unique_and_controls_exist():
-    qa = [c.id for c in load_qa_cases()]
+    qa = [c.id for c in ALL_QA_CASES]
     security = load_security_cases()
     controls = {c.id for c in security if c.kind == "control"}
     assert len(qa) == len(set(qa))
@@ -79,7 +81,7 @@ def test_router_cases(case):
 
 
 def test_document_questions_are_never_routed_away_from_rag():
-    questions = [c.question for c in [*load_qa_cases(), *load_security_cases()]]
+    questions = [c.question for c in [*ALL_QA_CASES, *load_security_cases()]]
     assert [q for q in questions if route_request(q) is not RouteType.RAG] == []
 
 
