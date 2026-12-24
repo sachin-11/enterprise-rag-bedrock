@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from app.core.aws_clients import get_dynamodb_resource
 from app.core.config import settings
@@ -171,6 +172,30 @@ def touch_conversation(user_id: str, conversation_id: str) -> None:
         Key={"user_id": user_id, "conversation_id": conversation_id},
         UpdateExpression="SET updated_at = :now",
         ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat()},
+    )
+
+
+def rename_conversation(user_id: str, conversation_id: str, title: str) -> Optional[ConversationSummary]:
+    """Returns None if not found/not owned. Leaves updated_at alone, so the chat keeps its place in the list."""
+    try:
+        response = _conversations_table().update_item(
+            Key={"user_id": user_id, "conversation_id": conversation_id},
+            UpdateExpression="SET title = :title",
+            # Without this, update_item would create a new item for an unknown id.
+            ConditionExpression="attribute_exists(conversation_id)",
+            ExpressionAttributeValues={":title": title},
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return None
+        raise
+    item = response["Attributes"]
+    return ConversationSummary(
+        conversation_id=item["conversation_id"],
+        title=item["title"],
+        created_at=item["created_at"],
+        updated_at=item["updated_at"],
     )
 
 

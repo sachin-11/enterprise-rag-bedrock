@@ -48,6 +48,20 @@ export async function getConversation(conversationId: string): Promise<Conversat
   return (await response.json()) as ConversationDetail;
 }
 
+/** The longest title the API accepts. */
+export const TITLE_MAX_LENGTH = 100;
+
+export async function renameConversation(conversationId: string, title: string): Promise<void> {
+  const response = await apiFetch(`/conversations/${conversationId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to rename chat (${response.status}).`));
+  }
+}
+
 export async function deleteConversation(conversationId: string): Promise<void> {
   const response = await apiFetch(`/conversations/${conversationId}`, { method: "DELETE" });
   // A 404 means it's already gone — same "already achieved the desired end

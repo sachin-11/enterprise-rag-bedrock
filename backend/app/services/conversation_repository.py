@@ -20,4 +20,5 @@ def append_message(context, conversation_id, role, content, sources, run_id=None
 def get_history_summary(context, conversation_id): return get_conversation_repository().get_summary(context, conversation_id)
 def update_history_summary(context, conversation_id, summary, summarized_through): return get_conversation_repository().update_summary(context, conversation_id, summary, summarized_through)
 def touch_conversation(context, conversation_id): return get_conversation_repository().touch(context, conversation_id)
+def rename_conversation(context, conversation_id, title): return get_conversation_repository().rename(context, conversation_id, title)
 def delete_conversation(context, conversation_id): return get_conversation_repository().delete(context, conversation_id)

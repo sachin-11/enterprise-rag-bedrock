@@ -1,11 +1,6 @@
 import type { ReactNode } from "react";
-import { ConversationSidebar } from "./ConversationSidebar";
+import { ChatShell } from "./ChatShell";
 
 export default function ChatLayout({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-0 flex-1">
-      <ConversationSidebar />
-      {children}
-    </div>
-  );
+  return <ChatShell>{children}</ChatShell>;
 }

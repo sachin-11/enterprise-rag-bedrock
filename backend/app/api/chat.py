@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from functools import lru_cache
 from typing import AsyncIterator, Callable, Optional
 
@@ -69,6 +70,10 @@ GAP_RELEVANCE_SCORE = 0.2
 ANSWER_MAX_TOKENS = 1024
 EXCERPT_MAX_CHARS = 300
 TITLE_MAX_CHARS = 60
+# "Hi, can you please tell me what..." says nothing about the chat until "what".
+_TITLE_OPENING = re.compile(
+    r"^(?:(?:hi|hello|hey|namaste|please|(?:can|could|would) you|tell me|explain to me)\b[\s,.!:-]*)+", re.IGNORECASE
+)
 # What the user sees when an answer fails. The real cause goes to the log, the
 # trace and the error watchdog.
 ANSWER_FAILED_MESSAGE = "We couldn't finish this answer. Please try again."
@@ -120,12 +125,19 @@ def _excerpt(text: str, max_chars: int = EXCERPT_MAX_CHARS) -> str:
 
 
 def _derive_title(query: str, max_chars: int = TITLE_MAX_CHARS) -> str:
-    text = query.strip()
+    """The question itself, without its greeting, cut at a word."""
+    text = " ".join(query.split())
+    text = _TITLE_OPENING.sub("", text) or text
     if not text:
         return "New conversation"
+    text = text[0].upper() + text[1:]
     if len(text) <= max_chars:
         return text
-    return text[:max_chars].rstrip() + "…"
+    cut = text[: max_chars + 1].rsplit(" ", 1)[0]
+    # One very long word, or a script written without spaces.
+    if len(cut) > max_chars or len(cut) < max_chars // 2:
+        cut = text[:max_chars]
+    return cut.rstrip(" ,;:-") + "…"
 
 
 @traceable(name="chat_query_pipeline", run_type="chain")
