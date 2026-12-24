@@ -19,7 +19,7 @@ from app.models.admin import (
     WatchdogStatsResponse,
 )
 from app.models.copilot import CopilotRequest, CopilotResponse
-from app.models.user import GenerateInviteRequest, GenerateInviteResponse, MessageResponse
+from app.models.user import GenerateInviteRequest, GenerateInviteResponse, MessageResponse, PendingInviteRow
 from app.services import (
     admin_service,
     audit_service,
@@ -168,7 +168,9 @@ async def demote(sub: str, current_user: RequestContext = Depends(require_admin_
 async def create_invite(
     payload: GenerateInviteRequest, current_user: RequestContext = Depends(require_admin_context)
 ) -> GenerateInviteResponse:
-    token = invite_service.generate_invite_token(current_user.tenant_id)
+    token = await run_in_threadpool(
+        invite_service.create_invite, current_user.tenant_id, payload.email, current_user.email
+    )
     invite_url = f"{settings.frontend_base_url}/join?token={token}"
 
     try:
@@ -199,6 +201,35 @@ async def create_invite(
         payload.email,
     )
     return GenerateInviteResponse(invite_url=invite_url, email_sent=True)
+
+
+@router.get("/invites", response_model=list[PendingInviteRow])
+async def list_invites(current_user: RequestContext = Depends(require_admin_context)) -> list[PendingInviteRow]:
+    invites = await run_in_threadpool(invite_service.list_pending, current_user.tenant_id)
+    return [
+        PendingInviteRow(
+            invite_id=invite.invite_id, email=invite.email, invited_by=invite.invited_by, expires_at=invite.expires_at
+        )
+        for invite in invites
+    ]
+
+
+@router.delete("/invites/{invite_id}", response_model=MessageResponse)
+async def cancel_invite(
+    invite_id: str, current_user: RequestContext = Depends(require_admin_context)
+) -> MessageResponse:
+    invite = await run_in_threadpool(invite_service.cancel, current_user.tenant_id, invite_id)
+    if invite is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This invite is no longer open.")
+    await run_in_threadpool(
+        audit_service.log_event,
+        current_user.tenant_id,
+        current_user.user_id,
+        current_user.email,
+        audit_service.ACTION_INVITE_CANCELLED,
+        invite.email,
+    )
+    return MessageResponse(message="Invite cancelled.")
 
 
 @router.get("/eval", response_model=EvalResponse)

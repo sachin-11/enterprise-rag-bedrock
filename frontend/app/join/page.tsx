@@ -14,6 +14,7 @@ function JoinForm() {
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [email, setEmail] = useState("");
+  const [isEmailFixed, setIsEmailFixed] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -24,7 +25,13 @@ function JoinForm() {
       return;
     }
     getInvitePreview(token)
-      .then((preview) => setOrgSlug(preview.org_slug))
+      .then((preview) => {
+        setOrgSlug(preview.org_slug);
+        if (preview.email) {
+          setEmail(preview.email);
+          setIsEmailFixed(true);
+        }
+      })
       .catch((err: Error) => setPreviewError(err.message));
   }, [token]);
 
@@ -68,10 +75,16 @@ function JoinForm() {
             id="email"
             type="email"
             required
+            readOnly={isEmailFixed}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 shadow-sm read-only:bg-gray-100 read-only:text-gray-600 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
+          {isEmailFixed && (
+            <p className="mt-1 text-xs text-gray-500">
+              This invite works only for this address. We&apos;ll email it a confirmation code.
+            </p>
+          )}
         </div>
 
         <div>

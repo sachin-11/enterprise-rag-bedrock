@@ -141,7 +141,8 @@ job skips the deploy with a warning.
 | `REDIS_URL`, `RATE_LIMIT_ENABLED`, `SEMANTIC_CACHE_BACKEND` | Shared Redis backend, distributed API rate limiting, and semantic-cache backend (`memory` or `redis`) |
 | `RATE_LIMIT_WINDOW_SECONDS`, `TENANT_REQUESTS_PER_WINDOW`, `USER_REQUESTS_PER_WINDOW` | Authenticated tenant/user fixed-window limits |
 | `AUTH_IP_REQUESTS_PER_WINDOW`, `TRUSTED_PROXY_CIDRS` | Authentication abuse limit and proxies allowed to supply `X-Forwarded-For` |
-| `INVITE_SIGNING_KEY` | Random secret (`python -c "import secrets; print(secrets.token_hex(32))"`) signing invite tokens |
+| `INVITE_SIGNING_KEY` | Random secret (`python -c "import secrets; print(secrets.token_hex(32))"`) signing invite links |
+| `DYNAMODB_INVITES_TABLE` | Open invites, each for one email address and one use. Create it with `python -m scripts.create_invites_table <name>` |
 | `SES_SENDER_EMAIL`, `FRONTEND_BASE_URL` | Email-delivered invites — verified SES sender + the origin used to build join links |
 
 When rate limiting is enabled, authenticated requests consume both a tenant

@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 # Safe as a Cognito group name, S3 prefix, and DynamoDB tenant_id all at once.
@@ -52,6 +54,14 @@ class JoinRequest(BaseModel):
 
 class InvitePreviewResponse(BaseModel):
     org_slug: str
+    email: str
+
+
+class PendingInviteRow(BaseModel):
+    invite_id: str
+    email: str
+    invited_by: str
+    expires_at: datetime
 
 
 class GenerateInviteRequest(BaseModel):

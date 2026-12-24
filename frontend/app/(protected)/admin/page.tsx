@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import MarkdownContent from "../../components/MarkdownContent";
 import { useAuth } from "../../context/AuthProvider";
 import {
+  cancelInvite,
   demoteFromAdmin,
   generateInvite,
   getAuditLog,
@@ -14,6 +15,7 @@ import {
   getLiveQuality,
   getOrgMembers,
   getOrgStats,
+  getPendingInvites,
   getRecentErrors,
   getWatchdogStats,
   promoteToAdmin,
@@ -33,6 +35,7 @@ import {
   type LiveQuality,
   type OrgMember,
   type OrgStats,
+  type PendingInvite,
   type RetryResult,
   type WatchdogStats,
 } from "../../lib/admin";
@@ -53,6 +56,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   user_promoted: "promoted a member to admin",
   user_demoted: "removed a member's admin access",
   invite_generated: "generated an invite",
+  invite_cancelled: "cancelled an invite",
   copilot_retry: "co-pilot retried a failed query",
   copilot_notified: "co-pilot sent a notification email",
   auto_retry_succeeded: "auto-watchdog retried a failed query and it now succeeds",
@@ -141,6 +145,8 @@ export default function AdminPage() {
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
+  const [cancellingInviteId, setCancellingInviteId] = useState<string | null>(null);
 
   const [copilotMessages, setCopilotMessages] = useState<CopilotDisplayMessage[]>([]);
   const [copilotInput, setCopilotInput] = useState("");
@@ -167,7 +173,8 @@ export default function AdminPage() {
       getEvalResults(),
       getFeedbackTrend(),
       getLiveQuality(DAYS),
-    ]).then(([statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR, liveR]) => {
+      getPendingInvites(),
+    ]).then(([statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR, liveR, invitesR]) => {
       if (statsR.status === "fulfilled") setStats(statsR.value);
       if (errorsR.status === "fulfilled") setErrors(errorsR.value);
       if (membersR.status === "fulfilled") setMembers(membersR.value);
@@ -177,10 +184,20 @@ export default function AdminPage() {
       if (evalR.status === "fulfilled") setEvalResult(evalR.value);
       if (feedbackTrendR.status === "fulfilled") setFeedbackTrend(feedbackTrendR.value);
       if (liveR.status === "fulfilled") setLiveQuality(liveR.value);
+      if (invitesR.status === "fulfilled") setPendingInvites(invitesR.value);
 
-      const failures = [statsR, errorsR, membersR, gapsR, auditR, watchdogR, evalR, feedbackTrendR, liveR].filter(
-        (result): result is PromiseRejectedResult => result.status === "rejected",
-      );
+      const failures = [
+        statsR,
+        errorsR,
+        membersR,
+        gapsR,
+        auditR,
+        watchdogR,
+        evalR,
+        feedbackTrendR,
+        liveR,
+        invitesR,
+      ].filter((result): result is PromiseRejectedResult => result.status === "rejected");
       if (failures.length > 0) {
         setLoadError(failures.map((failure) => (failure.reason as Error).message).join(" · "));
       }
@@ -256,6 +273,8 @@ export default function AdminPage() {
       .then((result) => {
         setInviteResult(result);
         setIsSendingInvite(false);
+        // The invite was created either way, so a failed refresh only leaves the list stale.
+        getPendingInvites().then(setPendingInvites).catch(() => {});
       })
       .catch((error: Error) => {
         setInviteError(error.message);
@@ -275,6 +294,19 @@ export default function AdminPage() {
         // Clipboard write can fail (e.g. no permission) — the link is still
         // visible and selectable in the input, so this isn't fatal.
       });
+  };
+
+  const handleCancelInvite = (invite: PendingInvite) => {
+    setInviteError(null);
+    setCancellingInviteId(invite.invite_id);
+    cancelInvite(invite.invite_id)
+      .then(() => {
+        setPendingInvites((prev) => prev.filter((row) => row.invite_id !== invite.invite_id));
+        // Don't leave a link on screen that no longer works.
+        if (invite.email === inviteEmail.trim().toLowerCase()) setInviteResult(null);
+      })
+      .catch((error: Error) => setInviteError(error.message))
+      .finally(() => setCancellingInviteId(null));
   };
 
   const resetInvite = () => {
@@ -408,6 +440,29 @@ export default function AdminPage() {
           )}
 
           {inviteError && <p className="mt-2 text-xs text-red-600">{inviteError}</p>}
+
+          {pendingInvites.length > 0 && (
+            <div className="mt-4 border-t border-gray-100 pt-3">
+              <p className="text-xs font-medium text-gray-700">Open invites</p>
+              <ul className="divide-y divide-gray-100">
+                {pendingInvites.map((invite) => (
+                  <li key={invite.invite_id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                    <span className="min-w-0 truncate text-gray-900">{invite.email}</span>
+                    <span className="flex shrink-0 items-center gap-3 text-gray-500">
+                      Expires {new Date(invite.expires_at).toLocaleDateString()}
+                      <button
+                        onClick={() => handleCancelInvite(invite)}
+                        disabled={cancellingInviteId === invite.invite_id}
+                        className="font-medium text-red-600 hover:underline disabled:opacity-50"
+                      >
+                        {cancellingInviteId === invite.invite_id ? "Cancelling…" : "Cancel"}
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
 
         {/* Admin co-pilot */}

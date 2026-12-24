@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.dependencies import ID_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, USERNAME_COOKIE, get_request_context
@@ -16,7 +17,7 @@ from app.models.user import (
 )
 from app.services import auth_service, invite_service
 from app.services.auth_service import AuthError
-from app.services.invite_service import InviteTokenError
+from app.services.invite_service import InviteError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -84,23 +85,27 @@ async def signup(payload: SignupRequest) -> MessageResponse:
 @router.get("/invite-preview", response_model=InvitePreviewResponse, status_code=status.HTTP_200_OK)
 async def invite_preview(token: str) -> InvitePreviewResponse:
     try:
-        payload = invite_service.decode_invite_token(token)
-    except InviteTokenError as exc:
+        invite = await run_in_threadpool(invite_service.get_usable_invite, token)
+    except InviteError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    return InvitePreviewResponse(org_slug=payload.org_slug)
+    return InvitePreviewResponse(org_slug=invite.org_slug, email=invite.email)
 
 
 @router.post("/join", response_model=MessageResponse, status_code=status.HTTP_201_CREATED)
 async def join(payload: JoinRequest) -> MessageResponse:
     try:
-        invite = invite_service.decode_invite_token(payload.token)
-    except InviteTokenError as exc:
+        invite = await run_in_threadpool(invite_service.get_usable_invite, payload.token)
+        if payload.email.lower() != invite.email:
+            raise InviteError("This invite is for a different email address.")
+        await run_in_threadpool(invite_service.claim, invite)
+    except InviteError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     try:
-        auth_service.join_org(payload.email, payload.password, invite.org_slug)
+        await run_in_threadpool(auth_service.join_org, invite.email, payload.password, invite.org_slug)
     except AuthError as exc:
+        await run_in_threadpool(invite_service.release, invite)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return MessageResponse(message="Check your email for a confirmation code.")
