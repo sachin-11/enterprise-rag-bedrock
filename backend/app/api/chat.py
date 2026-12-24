@@ -6,7 +6,7 @@ from typing import AsyncIterator, Callable, Optional
 import anthropic
 import openai
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -18,7 +18,7 @@ from app.core.dependencies import get_request_context
 from app.core.llm import get_chat_llm, message_text
 from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
-from app.models.chat import ChatQueryRequest, FeedbackRequest, SourceCitation
+from app.models.chat import NOT_FOUND_MESSAGE, ChatQueryRequest, FeedbackRequest, SourceCitation, is_not_found
 from app.models.user import MessageResponse
 from app.services import cache_service, error_watchdog_service, online_eval_service
 from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
@@ -33,7 +33,7 @@ from app.services.conversation_repository import (
 from app.services.feedback_service import FeedbackError, submit_feedback
 from app.services.guardrail_service import check_content
 from app.services.injection_service import scan_for_injection
-from app.services.pii_service import redact_pii
+from app.services.pii_service import redact_pii, split_releasable
 from app.services.orchestrator_service import plan_request
 from app.services.query_service import MAX_HISTORY_TURNS, generate_hyde_passage, rewrite_query, summarize_history
 from app.services.retrieval_service import embed_text, rerank_candidates
@@ -69,11 +69,20 @@ GAP_RELEVANCE_SCORE = 0.2
 ANSWER_MAX_TOKENS = 1024
 EXCERPT_MAX_CHARS = 300
 TITLE_MAX_CHARS = 60
+# What the user sees when an answer fails. The real cause goes to the log, the
+# trace and the error watchdog.
+ANSWER_FAILED_MESSAGE = "We couldn't finish this answer. Please try again."
 
-_ANSWER_SYSTEM_PROMPT = """\
+_ANSWER_SYSTEM_PROMPT = f"""\
 You are an assistant that answers questions using only the provided context excerpts. Cite the \
-excerpt(s) you used inline with their bracketed number, e.g. [1] or [1][2]. If the context does not \
-contain enough information to answer, say so plainly instead of guessing or using outside knowledge.
+excerpt(s) you used inline with their bracketed number, e.g. [1] or [1][2]. Never guess or use outside \
+knowledge. Write in the language and script of the user's question: a Hinglish question (Hindi in Latin \
+letters) gets a Hinglish answer in Latin letters.
+
+If the excerpts do not contain the answer, start your reply with exactly this sentence, whatever the \
+language: {NOT_FOUND_MESSAGE} You may add one short sentence on what the documents do \
+say about the topic. If they answer only part of the question, answer that part and say which part you \
+couldn't find; do not use that sentence. Never mention "context" or "excerpts" to the user.
 
 Keep answers short, and get these right:
 - Calculations: write out each step with its numbers, and give the total only after the steps.
@@ -173,13 +182,11 @@ async def _run_rag_pipeline(
                                                 must translate this into an
                                                 in-band error event instead.
 
-    Streaming tradeoff: generation is still streamed internally (astream), but
-    the "token" event for the answer is only yielded once, after the full
-    text is assembled and has passed the OUTPUT guardrail check — see the
-    comment at that call site. This trades true token-by-token delivery for
-    the guardrail actually being able to block a violation before the client
-    sees any of it. The INPUT guardrail still runs before anything is
-    generated, same as before.
+    Streaming tradeoff: the answer is released a sentence or line at a time,
+    each piece after redact_pii has seen it (see pii_service.split_releasable).
+    With a Bedrock Guardrail configured it is sent only once, whole, because the
+    OUTPUT check needs the full text to block a violation before the client
+    sees any of it. The INPUT guardrail runs before anything is generated.
 
     history_summary: an LLM-maintained running summary of turns older than
     rewrite_query's recent-turns window (see query_service.summarize_history
@@ -316,6 +323,12 @@ async def _run_rag_pipeline(
         if run is not None:
             run.extra.setdefault("metadata", {}).update({"flagged_injection_chunks": flagged})
 
+    if not reranked:
+        # Nothing for the model to read, so don't ask it: it answered with
+        # "the provided context is empty", which means nothing to a user.
+        yield "token", NOT_FOUND_MESSAGE
+        return
+
     context_block = _build_context_block(reranked)
     human_prompt = (
         "<context>\n"
@@ -328,48 +341,61 @@ async def _run_rag_pipeline(
 
     yield "status", "writing"
     llm = _get_answer_llm()
+    stream_early = not settings.bedrock_guardrail_id
     generated_chunks: list[str] = []
+    released: list[str] = []  # already sent, after redaction
+    pending = ""
+    redacted_categories: set[str] = set()
+
+    def release(text: str) -> str:
+        # Last-resort net: catches credentials/secrets/govt-ID patterns that
+        # ended up quoted verbatim in a source document and echoed back in the
+        # answer — independent of whether a Bedrock Guardrail is configured,
+        # since that's optional and fails open. See pii_service.py for why this
+        # only targets clearly-never-legitimate categories.
+        redaction = redact_pii(text)
+        redacted_categories.update(redaction.categories_found)
+        released.append(redaction.text)
+        return redaction.text
+
     try:
         async for chunk in llm.astream([SystemMessage(content=_ANSWER_SYSTEM_PROMPT), HumanMessage(content=human_prompt)]):
             text = message_text(chunk)
-            if text:
-                generated_chunks.append(text)
+            if not text:
+                continue
+            generated_chunks.append(text)
+            pending += text
+            if stream_early:
+                ready, rest = split_releasable(pending)
+                if ready.strip():
+                    pending = rest
+                    yield "token", release(ready)
     except (openai.APIError, anthropic.APIError, ClientError, BotoCoreError) as exc:
         yield "error", f"Failed to generate answer: {exc}"
         return
 
-    # Buffered (not yielded token-by-token) specifically so the OUTPUT
-    # guardrail check below runs on the complete answer *before* any of it
-    # reaches the client — checking after streaming would be too late to stop
-    # a violation the user already saw. Costs perceived latency (client sees
-    # nothing until generation finishes) in exchange for the guardrail
-    # actually being able to block something.
-    answer_text = "".join(generated_chunks)
-    if not answer_text.strip():
+    generated_text = "".join(generated_chunks)
+    if not generated_text.strip():
         # A provider refusal or a token cap used up before any text was written.
         yield "error", "Failed to generate answer: the model returned no text."
         return
-    output_check = await run_in_threadpool(check_content, answer_text, "OUTPUT")
+    # A no-op when no guardrail is configured, which is the only case where part
+    # of the answer has been sent already.
+    output_check = await run_in_threadpool(check_content, generated_text, "OUTPUT")
     if output_check.intervened:
         yield "guardrail", output_check.output_text
         return
 
-    # Last-resort net: catches credentials/secrets/govt-ID patterns that
-    # ended up quoted verbatim in a source document and echoed back in the
-    # answer — independent of whether a Bedrock Guardrail is configured
-    # above, since that's optional and fails open. See pii_service.py for
-    # why this only targets clearly-never-legitimate categories.
-    redaction = redact_pii(answer_text)
-    if redaction.redacted:
+    if pending:
+        yield "token", release(pending)
+    answer_text = "".join(released)
+    if redacted_categories:
         logger.warning(
             "Redacted %s from an answer (tenant=%s correlation=%s)",
-            redaction.categories_found,
+            sorted(redacted_categories),
             context.tenant_id,
             context.correlation_id,
         )
-    answer_text = redaction.text
-
-    yield "token", answer_text
     # Only reached if generation completed and the OUTPUT guardrail did not
     # intervene — a failed, partial, or blocked answer must never be cached
     # as if it were a real one. Nor is a likely gap: cache hits carry no scores,
@@ -415,6 +441,7 @@ def _sse(payload: dict) -> str:
 @router.post("/query", status_code=status.HTTP_200_OK)
 async def chat_query(
     payload: ChatQueryRequest,
+    request: Request,
     context: RequestContext = Depends(get_request_context),
 ) -> StreamingResponse:
     tenant_id = context.tenant_id
@@ -458,10 +485,9 @@ async def chat_query(
                 update_history_summary, context, conversation_id, history_summary, new_boundary
             )
     else:
-        created = await run_in_threadpool(
-            create_conversation, context, _derive_title(payload.query)
-        )
-        conversation_id = created.conversation_id
+        # Created by save_turn below, once there is an answer to keep. A failed
+        # or stopped first question would otherwise leave an empty chat behind.
+        conversation_id = None
         chat_history = []
         history_summary = ""
 
@@ -473,16 +499,37 @@ async def chat_query(
     online_eval_sampled = plan.route is RouteType.RAG and online_eval_service.should_sample()
     online_eval_args: dict = {}
 
+    async def save_turn(answer: str, sources: list[SourceCitation], run_id: str | None) -> str:
+        """Stores the question and answer; returns the conversation's id."""
+        target = conversation_id
+        if target is None:
+            created = await run_in_threadpool(create_conversation, context, _derive_title(payload.query))
+            target = created.conversation_id
+        await run_in_threadpool(append_message, context, target, "user", payload.query, [])
+        await run_in_threadpool(append_message, context, target, "assistant", answer, sources, run_id)
+        await run_in_threadpool(touch_conversation, context, target)
+        return target
+
+    async def finish(answer: str, sources: list[SourceCitation], run_id: str | None) -> AsyncIterator[str]:
+        try:
+            saved_id = await save_turn(answer, sources, run_id)
+        except Exception:
+            logger.exception("Saving the answer failed (tenant=%s correlation=%s)", tenant_id, context.correlation_id)
+            yield _sse({"type": "error", "detail": "This answer couldn't be saved to your chat history."})
+            return
+        if conversation_id is None:
+            yield _sse({"type": "conversation", "conversation_id": saved_id})
+        yield _sse({"type": "done"})
+
     async def event_stream() -> AsyncIterator[str]:
-        yield _sse({"type": "conversation", "conversation_id": conversation_id})
+        if conversation_id is not None:
+            yield _sse({"type": "conversation", "conversation_id": conversation_id})
 
         if plan.route is not RouteType.RAG:
-            await run_in_threadpool(append_message, context, conversation_id, "user", payload.query, [])
-            await run_in_threadpool(append_message, context, conversation_id, "assistant", plan.response_text, [])
-            await run_in_threadpool(touch_conversation, context, conversation_id)
             yield _sse({"type": "route", "route": plan.route.value})
             yield _sse({"type": "token", "text": plan.response_text})
-            yield _sse({"type": "done"})
+            async for event in finish(plan.response_text, [], None):
+                yield event
             return
 
         collected_text: list[str] = []
@@ -490,7 +537,7 @@ async def chat_query(
         run_id: str | None = None
         had_error = False
         blocked = False
-        evidence: list[KBRetrievalResult] | None = None  # stays None on a cache hit
+        evidence: list[KBRetrievalResult] = []  # stays empty on a cache hit
 
         def keep_evidence(_retrieved: list[KBRetrievalResult], used: list[KBRetrievalResult]) -> None:
             nonlocal evidence
@@ -525,13 +572,17 @@ async def chat_query(
                 had_error = True
                 watchdog_state["had_error"] = True
                 watchdog_state["error_detail"] = data
-                yield _sse({"type": "error", "detail": data})
+                logger.error("Answer failed (tenant=%s correlation=%s): %s", tenant_id, context.correlation_id, data)
+                yield _sse({"type": "error", "detail": ANSWER_FAILED_MESSAGE})
 
-        if had_error:
+        # The user pressed Stop or left: don't store an answer they never saw.
+        if had_error or await request.is_disconnected():
             return
 
         answer_text = "".join(collected_text)
-        if evidence is not None and run_id and not blocked:
+        if is_not_found(answer_text):
+            yield _sse({"type": "not_found"})
+        if evidence and run_id and not blocked:
             online_eval_args.update(
                 tenant_id=tenant_id,
                 run_id=run_id,
@@ -541,11 +592,8 @@ async def chat_query(
                 earlier_messages=chat_history[-2:],
             )
 
-        await run_in_threadpool(append_message, context, conversation_id, "user", payload.query, [])
-        await run_in_threadpool(append_message, context, conversation_id, "assistant", answer_text, sources, run_id)
-        await run_in_threadpool(touch_conversation, context, conversation_id)
-
-        yield _sse({"type": "done"})
+        async for event in finish(answer_text, sources, run_id):
+            yield event
 
     async def _investigate_if_needed() -> None:
         # Runs after the streaming response has fully closed (StreamingResponse's

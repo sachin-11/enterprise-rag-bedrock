@@ -14,6 +14,7 @@ export interface ConversationMessage {
   sources: Source[];
   created_at: string;
   run_id?: string;
+  not_found?: boolean; // missing until the backend with this field is deployed
 }
 
 export interface ConversationDetail extends ConversationSummary {

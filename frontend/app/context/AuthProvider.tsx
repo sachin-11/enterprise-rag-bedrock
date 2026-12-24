@@ -6,6 +6,7 @@ import {
   login as apiLogin,
   logout as apiLogout,
   me as apiMe,
+  SESSION_EXPIRED_EVENT,
   signup as apiSignup,
   type AuthUser,
 } from "../lib/auth";
@@ -13,6 +14,9 @@ import {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  /** Set when the session couldn't be checked, which is not the same as being logged out. */
+  error: string | null;
+  retry: () => void;
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, orgSlug: string) => Promise<void>;
   confirmSignup: (email: string, code: string) => Promise<void>;
@@ -25,16 +29,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const [error, setError] = useState<string | null>(null);
+
+  const retry = useCallback(() => {
+    setLoading(true);
+    setError(null);
     apiMe()
       .then(setUser)
-      .catch(() => setUser(null))
+      .catch((err: Error) => {
+        setUser(null);
+        setError(err.message);
+      })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    retry();
+  }, [retry]);
+
+  useEffect(() => {
+    const handleExpired = () => setUser(null);
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     const authUser = await apiLogin(email, password);
     setUser(authUser);
+    setError(null);
   }, []);
 
   const signup = useCallback(async (email: string, password: string, orgSlug: string) => {
@@ -51,7 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, confirmSignup, logout }}>
+    <AuthContext.Provider value={{ user, loading, error, retry, login, signup, confirmSignup, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -21,9 +21,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")
+
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
-    ("PRIVATE_KEY_BLOCK", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")),
+    ("PRIVATE_KEY_BLOCK", _KEY_BLOCK),
     ("OPENAI_API_KEY", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
     ("GITHUB_TOKEN", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
@@ -40,6 +42,15 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("US_SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("CREDIT_CARD", re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b")),
 ]
+
+
+# Places where an answer can be split without cutting a word or number in two.
+_BREAK = re.compile(r"[.!?]\s|\n")
+# A label whose value may still be coming, e.g. "password:" at the end of a line.
+_OPEN_LABEL = re.compile(
+    r"(?i)\b(?:api[_-]?key|secret|password|passwd|access[_-]?token|bearer)\s*[:=]?\s*['\"]?\s*$"
+)
+_KEY_BLOCK_START = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 
 
 @dataclass
@@ -63,3 +74,21 @@ def redact_pii(text: str) -> RedactionResult:
         if count:
             categories_found.append(category)
     return RedactionResult(text=result, categories_found=categories_found)
+
+
+def split_releasable(text: str) -> tuple[str, str]:
+    """Split a partly generated answer into (ready, rest).
+
+    No pattern above can start in `ready` and end in `rest`, so redacting the
+    pieces one by one gives the same text as redacting the whole answer. That is
+    what lets an answer be streamed without showing a secret first.
+    """
+    held = [match.span() for _, pattern in _PATTERNS for match in pattern.finditer(text)]
+    # An unfinished private key spans lines: hold everything from its start.
+    finished_until = max((match.end() for match in _KEY_BLOCK.finditer(text)), default=0)
+    held += [(m.start(), len(text) + 1) for m in _KEY_BLOCK_START.finditer(text) if m.start() >= finished_until]
+    for match in reversed(list(_BREAK.finditer(text))):
+        cut = match.end()
+        if not any(start < cut < end for start, end in held) and not _OPEN_LABEL.search(text[:cut]):
+            return text[:cut], text[cut:]
+    return "", text

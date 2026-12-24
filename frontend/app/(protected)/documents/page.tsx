@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ErrorState } from "../../components/ErrorState";
 import { useAuth } from "../../context/AuthProvider";
 import { getOrgMembers, type OrgMember } from "../../lib/admin";
 import {
@@ -96,14 +98,15 @@ export default function DocumentsPage() {
       });
   }, []);
 
-  const toggleShare = useCallback(
+  const openShare = useCallback(
     (documentId: string) => {
-      if (openShareId === documentId) {
-        setOpenShareId(null);
-        return;
-      }
-
       setOpenShareId(documentId);
+      // Forget the old selection: saving it after a failed load would remove people's access.
+      setShareSelections((prev) => {
+        const next = { ...prev };
+        delete next[documentId];
+        return next;
+      });
       setShareRowStates((prev) => ({ ...prev, [documentId]: "loading" }));
       setShareRowErrors((prev) => {
         const next = { ...prev };
@@ -123,7 +126,19 @@ export default function DocumentsPage() {
           setShareRowErrors((prev) => ({ ...prev, [documentId]: error.message }));
         });
     },
-    [openShareId, orgMembers],
+    [orgMembers],
+  );
+
+  const toggleShare = useCallback(
+    (documentId: string) => {
+      if (openShareId === documentId) {
+        setOpenShareId(null);
+        return;
+      }
+
+      openShare(documentId);
+    },
+    [openShareId, openShare],
   );
 
   const toggleShareMember = useCallback((documentId: string, sub: string) => {
@@ -161,16 +176,7 @@ export default function DocumentsPage() {
         <p className="mb-6 text-sm text-gray-500">Documents indexed into your knowledge base.</p>
 
         {loadError && (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4">
-            <p className="text-sm font-medium text-red-800">Couldn&apos;t load documents</p>
-            <p className="mt-1 text-sm text-red-600">{loadError}</p>
-            <button
-              onClick={load}
-              className="mt-3 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
-            >
-              Retry
-            </button>
-          </div>
+          <ErrorState title="Couldn't load documents" message={loadError} onRetry={load} />
         )}
 
         {documents === null && !loadError && (
@@ -183,7 +189,17 @@ export default function DocumentsPage() {
 
         {documents !== null && documents.length === 0 && (
           <div className="rounded-lg border border-dashed border-gray-300 p-10 text-center">
-            <p className="text-sm text-gray-500">No documents uploaded yet.</p>
+            <p className="text-sm text-gray-500">
+              {isAdmin ? "No documents uploaded yet." : "No documents have been shared with you yet. Ask your admin."}
+            </p>
+            {isAdmin && (
+              <Link
+                href="/upload"
+                className="mt-4 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700"
+              >
+                Upload a document
+              </Link>
+            )}
           </div>
         )}
 
@@ -271,10 +287,21 @@ export default function DocumentsPage() {
                       {shareState === "loading" && <div className="h-16 animate-pulse rounded bg-gray-100" />}
 
                       {shareState === "error" && (
-                        <p className="text-xs text-red-600">{shareRowErrors[doc.document_id]}</p>
+                        <div role="alert" className="mb-2 text-xs text-red-600">
+                          <p>{shareRowErrors[doc.document_id]}</p>
+                          {!shareSelections[doc.document_id] && (
+                            <button
+                              type="button"
+                              onClick={() => openShare(doc.document_id)}
+                              className="mt-1 font-medium text-red-700 underline"
+                            >
+                              Try again
+                            </button>
+                          )}
+                        </div>
                       )}
 
-                      {shareState !== "loading" && orgMembers && (
+                      {shareState !== "loading" && orgMembers && shareSelections[doc.document_id] && (
                         <>
                           <p className="mb-2 text-xs font-medium text-gray-700">Share with:</p>
                           {orgMembers.filter((member) => !member.is_self).length === 0 ? (
