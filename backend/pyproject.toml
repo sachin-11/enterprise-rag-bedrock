@@ -3,7 +3,6 @@ name = "enterprise-rag-bedrock-backend"
 version = "0.1.0"
 description = "Backend API for Enterprise RAG Bedrock"
 authors = ["Your Name <you@example.com>"]
-readme = "README.md"
 packages = [{ include = "app" }]
 
 [tool.poetry.dependencies]
@@ -39,7 +38,9 @@ moto = { extras = ["s3"], version = "^5.0.0" }
 
 [tool.poetry.group.eval.dependencies]
 ragas = "^0.4.3"
-datasets = "^3.0.0"
+datasets = ">=4.0.0"
+# Newer pyarrow needs numpy 2, but langchain 0.3 holds numpy at 1.26 on Python 3.11.
+pyarrow = "<25"
 requests = "^2.32.0"
 # Pinned explicitly: ragas imports langchain_community.chat_models.vertexai
 # unconditionally, which no longer exists in langchain-community >=0.4.

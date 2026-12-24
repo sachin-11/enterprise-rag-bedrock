@@ -1,4 +1,7 @@
-from langchain_core.messages import AIMessage
+import inspect
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.core import llm
 from app.core.config import settings
@@ -59,3 +62,18 @@ def test_get_chat_llm_builds_anthropic_without_sampling_parameters(monkeypatch):
     assert model.max_tokens > 1024 + 4000  # room for thinking
     assert model.default_headers == {"anthropic-workspace-id": "wrkspc_test"}
     assert model.model != judge.model
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_anthropic_request_uses_only_arguments_the_sdk_accepts(monkeypatch, stream):
+    from anthropic.resources.messages import Messages
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    model = llm.get_chat_llm("answer", temperature=0.2, max_tokens=1024, provider="anthropic")
+
+    payload = model._get_request_payload([HumanMessage("hi")], **({"stream": True} if stream else {}))
+
+    assert payload["output_config"] == {"effort": "low"}
+    assert not payload.keys() & {"temperature", "top_p", "top_k"}
+    # The SDK raises TypeError on an unknown argument, before sending anything.
+    assert payload.keys() <= inspect.signature(Messages.create).parameters.keys()

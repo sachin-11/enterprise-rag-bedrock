@@ -79,8 +79,10 @@ def get_chat_llm(
             model=_model_id(role, provider),
             max_tokens=(max_tokens or 4096) + ANTHROPIC_THINKING_TOKENS,
             # Short rewrites, grounded Q&A and yes/no grading; higher effort
-            # mostly adds latency and cost here.
-            reasoning_effort="low",
+            # mostly adds latency and cost here. Sent as the raw API field because
+            # the reasoning_effort argument needs a newer langchain-anthropic than
+            # pyproject.toml resolves to.
+            model_kwargs={"output_config": {"effort": "low"}},
             default_headers={"anthropic-workspace-id": workspace_id} if workspace_id else None,
         )
 
