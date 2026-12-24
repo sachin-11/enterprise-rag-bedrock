@@ -2,9 +2,11 @@ import logging
 import io
 import json
 
+import pytest
+
 from app.models.context import ChannelType, CorrelationMetadata, RequestContext, Role
 from app.services.bedrock_kb_service import KBRetrievalResult
-from app.services.retrieval.authorizer import _current_acl, filter_authorized_results, filter_current_document_acl
+from app.services.retrieval.authorizer import _current_acl, _sidecar_key, filter_authorized_results, filter_current_document_acl
 
 
 def _context(tenant: str, user: str, role: Role = Role.MEMBER) -> RequestContext:
@@ -100,3 +102,23 @@ def test_current_acl_reads_only_the_expected_tenant_sidecar(monkeypatch):
     assert filter_current_document_acl([allowed, foreign_uri], _context("a", "alice")) == [allowed]
     assert calls == [{"Bucket": "test-bucket", "Key": "a/doc-1/doc.pdf.metadata.json"}]
     assert _current_acl("a/doc-1/doc.pdf.metadata.json")["shared_with"] == ["alice"]
+
+
+@pytest.mark.parametrize(
+    ("uri", "allowed"),
+    [
+        ("s3://test-bucket/a/doc-1/my%20doc.pdf", True),
+        ("https://test-bucket.s3.amazonaws.com/a/doc-1/my%20doc.pdf", True),  # what the live managed KB returns
+        ("https://test-bucket.s3.us-east-1.amazonaws.com/a/doc-1/my%20doc.pdf", True),
+        ("http://test-bucket.s3.amazonaws.com/a/doc-1/my%20doc.pdf", False),
+        ("https://other-bucket.s3.amazonaws.com/a/doc-1/my%20doc.pdf", False),
+        ("https://test-bucket.s3.amazonaws.com.evil.example/a/doc-1/my%20doc.pdf", False),
+        ("https://test-bucket.s3.amazonaws.com/b/doc-1/my%20doc.pdf", False),
+        ("https://test-bucket.s3.amazonaws.com/a/%2E%2E/b/my%20doc.pdf", False),
+        ("https://test-bucket.s3.amazonaws.com/a/doc-1/my%20doc.pdf?versionId=1", False),
+    ],
+)
+def test_sidecar_key_accepts_only_this_bucket_and_tenant(monkeypatch, uri, allowed):
+    monkeypatch.setattr("app.services.retrieval.authorizer.settings.s3_bucket_name", "test-bucket")
+    monkeypatch.setattr("app.services.retrieval.authorizer.settings.aws_region", "us-east-1")
+    assert _sidecar_key(uri, "a") == ("a/doc-1/my doc.pdf.metadata.json" if allowed else None)

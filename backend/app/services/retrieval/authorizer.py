@@ -58,7 +58,15 @@ def filter_authorized_results(results: list[ResultT], context: RequestContext) -
 
 def _sidecar_key(s3_uri: str, tenant_id: str) -> str | None:
     parsed = urlsplit(s3_uri)
-    if parsed.scheme != "s3" or parsed.netloc != settings.s3_bucket_name or parsed.query or parsed.fragment:
+    # A managed Knowledge Base reports sources as virtual-hosted HTTPS URLs, other
+    # KB types as s3:// URIs. Exact hosts only, so another bucket never matches.
+    bucket = settings.s3_bucket_name
+    allowed_sources = {
+        ("s3", bucket),
+        ("https", f"{bucket}.s3.amazonaws.com"),
+        ("https", f"{bucket}.s3.{settings.aws_region}.amazonaws.com"),
+    }
+    if not bucket or (parsed.scheme, parsed.netloc) not in allowed_sources or parsed.query or parsed.fragment:
         return None
     key = unquote(parsed.path.lstrip("/"))
     parts = key.split("/")
