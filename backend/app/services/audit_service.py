@@ -46,6 +46,8 @@ ACTION_TICKET_CREATED = "ticket_created"
 ACTION_TICKET_RESOLVED = "ticket_resolved"
 ACTION_API_TOKEN_CREATED = "api_token_created"
 ACTION_API_TOKEN_DELETED = "api_token_deleted"
+ACTION_EVAL_CASE_SAVED = "eval_case_saved"
+ACTION_EVAL_CASE_DELETED = "eval_case_deleted"
 
 # Actor identity used for audit entries the error watchdog writes on its
 # own, with no human admin involved (app/services/error_watchdog_service.py).

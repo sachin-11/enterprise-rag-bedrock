@@ -12,6 +12,7 @@ import {
   type LiveQuality,
 } from "../../lib/admin";
 import { formatDate } from "../../lib/format";
+import { FeedbackCases } from "./FeedbackCases";
 import { Empty, formatPercent, formatScore, LIST, Loaded, Section, StatCards, useResource } from "./ui";
 
 const LIVE_DAYS = 7;
@@ -40,6 +41,8 @@ export function QualityTab() {
       >
         <Loaded resource={live}>{(data) => <LiveAnswers quality={data} />}</Loaded>
       </Section>
+
+      <FeedbackCases />
 
       <Section
         title="Questions your documents didn't answer"

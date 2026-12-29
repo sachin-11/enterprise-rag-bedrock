@@ -133,6 +133,9 @@ class Settings(BaseModel):
     # Lets users connect AI tools to the documents they may read, with a personal token
     # (app/api/mcp.py). Those tools receive document text. Needs DATABASE_URL like tickets.
     mcp_enabled: bool = os.getenv("MCP_ENABLED", "false").lower() == "true"
+    # Lets admins turn downvoted answers into test cases for scripts/run_eval.py.
+    # Needs DATABASE_URL like tickets.
+    feedback_cases_enabled: bool = os.getenv("FEEDBACK_CASES_ENABLED", "false").lower() == "true"
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

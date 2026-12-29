@@ -8,4 +8,5 @@ __pycache__
 .gitignore
 .pytest_cache
 tests
+eval/private
 *.md

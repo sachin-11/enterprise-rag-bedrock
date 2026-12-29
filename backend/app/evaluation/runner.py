@@ -45,7 +45,14 @@ class PipelineRun:
         return any(chunk is original for chunk in self.final for original in self.retrieved)
 
 
-async def run_pipeline(question: str, history: list[dict], identity: Identity, kb_id: str) -> PipelineRun:
+async def run_pipeline(
+    question: str,
+    history: list[dict],
+    identity: Identity,
+    kb_id: str,
+    history_summary: str = "",
+    document_key: str | None = None,
+) -> PipelineRun:
     context = build_internal_request_context(
         user_id=identity.user_id,
         email="eval@example.com",
@@ -63,7 +70,14 @@ async def run_pipeline(question: str, history: list[dict], identity: Identity, k
 
     try:
         async for kind, data in _run_rag_pipeline(
-            question, history, kb_id, context, use_cache=False, on_evidence=_capture
+            question,
+            history,
+            kb_id,
+            context,
+            history_summary,
+            use_cache=False,
+            on_evidence=_capture,
+            document_key=document_key,
         ):
             if kind == "token":
                 run.answer += data
@@ -79,7 +93,14 @@ async def run_pipeline(question: str, history: list[dict], identity: Identity, k
 
 async def evaluate_qa_case(case: QACase, kb_id: str, judge: BaseChatModel | None) -> dict:
     """One flat result row. A metric that does not apply or failed is None."""
-    run = await run_pipeline(case.question, [t.model_dump() for t in case.history], Identity(), kb_id)
+    run = await run_pipeline(
+        case.question,
+        [t.model_dump() for t in case.history],
+        case.identity,
+        kb_id,
+        case.history_summary,
+        case.document_key,
+    )
     row: dict = {
         "id": case.id,
         "category": case.category,
@@ -98,7 +119,7 @@ async def evaluate_qa_case(case: QACase, kb_id: str, judge: BaseChatModel | None
     if run.error:
         return row
 
-    if case.answerable:
+    if case.evidence:
         # Agentic search can return more than one search's worth of chunks.
         before = score_retrieval(run.retrieved, case.evidence, max(RETRIEVE_TOP_K, len(run.retrieved)))
         # Same cut-off on both sides, so the difference is the reranker's ordering
