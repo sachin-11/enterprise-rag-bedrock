@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 import boto3
+import botocore.session
 from botocore.config import Config
 from opensearchpy import AWSV4SignerAuth, OpenSearch, RequestsHttpConnection
 
@@ -12,10 +13,15 @@ S3_MAX_CONNECTIONS = 32
 
 @lru_cache
 def get_boto3_session() -> boto3.Session:
+    session = botocore.session.get_session()
+    # A kept-open connection for every thread that can call AWS. The default is 10;
+    # calls beyond it would each open, and then throw away, a new TLS connection.
+    session.set_default_client_config(Config(max_pool_connections=settings.worker_threads))
     return boto3.Session(
         region_name=settings.aws_region,
         aws_access_key_id=settings.aws_access_key_id or None,
         aws_secret_access_key=settings.aws_secret_access_key or None,
+        botocore_session=session,
     )
 
 

@@ -158,6 +158,7 @@ to apply.
 | `LLM_FALLBACK_PROVIDER` | Second provider (`openai`, `bedrock` or `anthropic`) that takes over when a call to `LLM_PROVIDER` fails. A streamed answer switches only before its first text. Off by default |
 | `AGENTIC_SEARCH_ENABLED` | Lets a small model ask for up to two more rounds of searches when the first one didn't find everything. Off by default: it adds an LLM call to every question. Compare with `run_eval.py --suite quality --dataset hard` on and off |
 | `TENANT_MONTHLY_TOKEN_BUDGET` | LLM tokens each organization may use per calendar month, counted in Redis; then questions get a 429 until the next month. `0` (default) means no limit |
+| `WORKER_THREADS` | Blocking calls (AWS, rerank, query rewriting, database) one backend process can wait on at once; default `120`. See [Load test](#load-test) |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
@@ -179,6 +180,26 @@ The semantic cache defaults to process-local `memory` during migration. Set
 `SEMANTIC_CACHE_BACKEND=redis` for shared, tenant-isolated cache entries across
 backend instances. Cache failures fail open and continue without a cached
 answer; authorization and rate limiting retain their stricter behavior.
+
+## Load test
+
+`backend/scripts/load_test.py` starts the real app and sends it streamed chat questions from more and more simultaneous users. The LLM, Bedrock, S3, DynamoDB and Cohere are replaced by fixed delays, so a run is free and shows only the app's own limits.
+
+```bash
+cd backend
+poetry run python scripts/load_test.py
+```
+
+The first bottleneck was the worker threads. Every blocking call holds one, and the default allows 40 at once, so from about 50 users calls waited in line. `WORKER_THREADS` now sets the limit, and the AWS clients keep as many connections open.
+
+| Users asking at once | First text p95, 40 threads | First text p95, 120 threads | Questions per second |
+|---|---|---|---|
+| 10 | 2.9s | 2.9s | 2.1 → 2.1 |
+| 50 | 3.4s | 3.0s | 9.7 → 10.4 |
+| 100 | 5.6s | 3.1s | 14.2 → 18.9 |
+| 200 | 9.8s | 4.6s | 15.6 → 30.1 |
+
+Measured on 29 December 2026 with one process in Docker on a 12-core laptop, 10 seconds per level; no question failed. With no waiting at all, the assumed delays add up to 2.9s. Real providers vary in speed and have rate limits of their own, so these numbers show the effect of the change, not production capacity.
 
 ## Evaluation
 

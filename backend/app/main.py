@@ -2,6 +2,7 @@ import logging
 from contextvars import Token
 from contextlib import asynccontextmanager
 
+import anyio.to_thread
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,6 +40,8 @@ async def _lifespan(app: FastAPI):
     # with the INPUT/OUTPUT guardrail checks quietly doing nothing — loud at
     # startup, not silent, is the point here.
     check_fallback_settings()
+    # The default of 40 made questions wait in line from about 50 users asking at once.
+    anyio.to_thread.current_default_thread_limiter().total_tokens = settings.worker_threads
     if settings.guardrail_required and not settings.bedrock_guardrail_id:
         raise RuntimeError("GUARDRAIL_REQUIRED is true but BEDROCK_GUARDRAIL_ID is not set.")
     if not settings.bedrock_guardrail_id:
