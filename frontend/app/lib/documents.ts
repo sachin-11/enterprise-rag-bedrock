@@ -106,30 +106,55 @@ export interface DocumentSummary {
   status: DocumentStatus;
 }
 
+const STATUS_CHECK_MS = 5000;
+
 /**
  * Makes uploaded documents searchable with one indexing job, which can take minutes.
- * Resolves to what went wrong, by document ID; the documents left out are searchable.
+ * Calls onReady for each document as soon as it is searchable, usually well before
+ * the job ends. Resolves to what went wrong with the others, by document ID.
  */
-export async function indexDocuments(documentIds: string[]): Promise<Map<string, string>> {
+export async function indexDocuments(
+  documentIds: string[],
+  onReady?: (documentId: string) => void,
+): Promise<Map<string, string>> {
+  const pending = new Set(documentIds);
+  const checkStatuses = async () => {
+    const documents = await listDocuments().catch(() => []);
+    const statuses = new Map(documents.map((document) => [document.document_id, document.status]));
+    for (const id of Array.from(pending)) {
+      if (statuses.get(id) !== "ready") continue;
+      pending.delete(id);
+      onReady?.(id);
+    }
+    return statuses;
+  };
+
+  let isJobOver = false;
   let jobProblem: string | null = null;
-  try {
-    await syncKnowledgeBase();
-  } catch (error) {
-    jobProblem = (error as Error).message;
+  const job = syncKnowledgeBase()
+    .catch((error: Error) => {
+      jobProblem = error.message;
+    })
+    .finally(() => {
+      isJobOver = true;
+    });
+  while (!isJobOver && pending.size > 0) {
+    await Promise.race([job, new Promise((resolve) => setTimeout(resolve, STATUS_CHECK_MS))]);
+    // "failed" can still be the result of an earlier job, so only "ready" counts until this one ends.
+    if (!isJobOver) await checkStatuses();
   }
+  if (pending.size === 0) return new Map();
+
   // Each file has its own result: the job can finish although one of them failed,
   // and a job that ran out of time can still have finished some.
-  const documents = await listDocuments().catch(() => []);
-  const statuses = new Map(documents.map((document) => [document.document_id, document.status]));
+  const statuses = await checkStatuses();
   const problems = new Map<string, string>();
-  for (const id of documentIds) {
-    const status = statuses.get(id);
-    if (status === "ready") continue;
+  pending.forEach((id) => {
     if (jobProblem) problems.set(id, jobProblem);
-    else if (status === "failed") {
+    else if (statuses.get(id) === "failed") {
       problems.set(id, "This file couldn't be read. It may be damaged, empty or password-protected.");
-    }
-  }
+    } else onReady?.(id); // the job succeeded; only the status couldn't be read
+  });
   return problems;
 }
 

@@ -58,11 +58,13 @@ export default function UploadPage() {
   const index = useCallback(
     async (batch: Map<number, string>) => {
       batch.forEach((documentId, id) => update(id, { status: "processing", documentId }));
-      const problems = await indexDocuments(Array.from(batch.values()));
-      batch.forEach((documentId, id) => {
-        const message = problems.get(documentId);
-        update(id, message ? { status: "processing_failed", documentId, message } : { status: "ready", documentId });
-      });
+      const itemIds = new Map(Array.from(batch, ([id, documentId]) => [documentId, id]));
+      const problems = await indexDocuments(Array.from(batch.values()), (documentId) =>
+        update(itemIds.get(documentId)!, { status: "ready", documentId }),
+      );
+      problems.forEach((message, documentId) =>
+        update(itemIds.get(documentId)!, { status: "processing_failed", documentId, message }),
+      );
     },
     [update],
   );

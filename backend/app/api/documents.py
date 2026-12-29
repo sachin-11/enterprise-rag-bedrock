@@ -55,17 +55,19 @@ CONTENT_HASH_METADATA_KEY = "content-hash"
 # this long, no job is coming on its own.
 INDEXING_GRACE_PERIOD = timedelta(minutes=10)
 _READY_STATUSES = {"INDEXED", "PARTIALLY_INDEXED", "METADATA_PARTIALLY_INDEXED"}
-_PROCESSING_STATUSES = {"PENDING", "STARTING", "IN_PROGRESS"}
+_FAILED_STATUSES = {"FAILED", "METADATA_UPDATE_FAILED", "IGNORED"}
 
 
 def _document_status(kb_status: str | None, uploaded_at: datetime) -> str:
     if kb_status in _READY_STATUSES:
         return "ready"
-    if kb_status in _PROCESSING_STATUSES:
-        return "processing"
-    if kb_status in (None, "NOT_FOUND") and datetime.now(timezone.utc) - uploaded_at < INDEXING_GRACE_PERIOD:
-        return "processing"
-    return "failed"
+    if kb_status in _FAILED_STATUSES:
+        return "failed"
+    if kb_status in (None, "NOT_FOUND"):
+        is_new = datetime.now(timezone.utc) - uploaded_at < INDEXING_GRACE_PERIOD
+        return "processing" if is_new else "failed"
+    # Bedrock also reports steps that its API doesn't document, such as TEXT_INDEXED.
+    return "processing"
 
 
 def _load_document_statuses() -> dict[str, str] | None:
