@@ -85,6 +85,11 @@ class AuthUserResponse(BaseModel):
     email: str
     tenant_id: str
     is_admin: bool = False
+    is_demo: bool = False
+
+
+class DemoStatusResponse(BaseModel):
+    enabled: bool
 
 
 class MessageResponse(BaseModel):

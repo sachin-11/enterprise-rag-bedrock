@@ -3,9 +3,10 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.request_context import build_web_request_context
+from app.middleware.rate_limit import client_ip
 from app.models.context import RequestContext
 from app.models.user import CurrentUser
-from app.services import budget_service
+from app.services import budget_service, demo_service
 from app.services.auth_service import AuthError, NoOrganizationError, verify_id_token
 from app.services.rate_limit_service import RateLimitBackendError, RateLimitScope, get_rate_limit_service
 
@@ -16,6 +17,20 @@ REFRESH_TOKEN_COOKIE = "refresh_token"
 # SECRET_HASH against the real Username, so this cookie must hold the sub,
 # not the email, or refresh fails with "Unable to verify secret hash".
 USERNAME_COOKIE = "cognito_username"
+DEMO_COOKIE = "demo_session"
+
+
+def _get_demo_visitor(request: Request) -> CurrentUser | None:
+    """The demo visitor behind this request. A real session, even one that needs a refresh, comes first."""
+    token = request.cookies.get(DEMO_COOKIE)
+    if not settings.demo_enabled or not token or request.cookies.get(REFRESH_TOKEN_COOKIE):
+        return None
+    try:
+        return demo_service.get_visitor(token)
+    except demo_service.DemoUnavailableError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "The demo is unavailable right now. Please try again."
+        ) from exc
 
 
 def get_current_user(request: Request) -> CurrentUser:
@@ -28,6 +43,9 @@ def get_current_user(request: Request) -> CurrentUser:
     """
     token = request.cookies.get(ID_TOKEN_COOKIE)
     if not token:
+        visitor = _get_demo_visitor(request)
+        if visitor is not None:
+            return visitor
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
     try:
@@ -95,19 +113,40 @@ async def _apply_budget(context: RequestContext) -> RequestContext:
     budget_service.bind_tenant(context.tenant_id)
     budget = await run_in_threadpool(budget_service.get_status, context.tenant_id)
     if budget.is_exhausted:
+        owner = "The demo" if context.is_demo else "Your organization"
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                "Your organization has used its AI budget for this month. "
+                f"{owner} has used its AI budget for this month. "
                 f"It resets on {budget.resets_on.day} {budget.resets_on:%B}."
             ),
         )
     return context
 
 
-async def get_llm_context(context: RequestContext = Depends(get_request_context)) -> RequestContext:
+def _enforce_demo_limits(context: RequestContext, ip: str) -> None:
+    try:
+        decision = demo_service.check_question_limits(context.user_id, ip)
+    except RateLimitBackendError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "The demo is unavailable right now. Please try again."
+        ) from exc
+    if not decision.allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "The demo's question limit for today is reached. Sign up to use your own documents, or come back tomorrow.",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
+
+async def get_llm_context(
+    request: Request, context: RequestContext = Depends(get_request_context)
+) -> RequestContext:
     """For endpoints that call a chat model: enforces the budget and charges the organization."""
-    return await _apply_budget(context)
+    await _apply_budget(context)
+    if context.is_demo:
+        await run_in_threadpool(_enforce_demo_limits, context, client_ip(request))
+    return context
 
 
 def require_admin_context(context: RequestContext = Depends(get_request_context)) -> RequestContext:

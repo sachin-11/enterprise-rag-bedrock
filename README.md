@@ -52,6 +52,18 @@ With `GROUPS_ENABLED`, admins make groups such as "HR" on the Team tab and share
 
 An admin generates a stateless, HMAC-signed, 7-day token (`{org_slug, expiry}` + signature — no database row) via `POST /admin/invites`. If AWS SES is configured with a verified sender, the backend emails the invitee a join link directly; if sending fails for any reason (including SES sandbox mode rejecting an unverified recipient), the admin still gets the link on-screen to send manually — the feature degrades gracefully rather than blocking on email infrastructure.
 
+### Public demo
+
+With `DEMO_ENABLED`, visitors can ask questions about sample documents from a made-up company without an account. `POST /auth/demo` puts a random session token in an httpOnly cookie and stores only its hash in Redis, for four hours. Each visitor is a separate member of one reserved organization (`demo_company`, a name nobody can sign up with), so tenant isolation, document access and private chats work as they do for everyone else. One sample document, the salary bands, isn't shared with visitors, so asking about it shows the access check.
+
+Cost is limited three ways: questions per visitor and per IP address, questions per day for the whole demo, and a separate monthly token budget. If Redis is down, the demo stops instead of running without limits. Visitors can't upload, share, or create MCP tokens.
+
+```bash
+cd backend
+poetry run python scripts/seed_demo.py           # shows what it would upload
+poetry run python scripts/seed_demo.py --apply   # uploads the documents and syncs the Knowledge Base
+```
+
 ### Observability
 
 Every pipeline stage (`rewrite_query`, `generate_hyde_passage`, `retrieve_from_kb`, `rerank_with_cohere`, the guardrail check, the final generation) is `@traceable`, and the root trace is tagged with `tenant_id`/`user_id` metadata at runtime (`get_current_run_tree()` — the `config={"metadata": ...}` kwarg does *not* work for this, confirmed the hard way). The admin dashboard (`/admin/stats`, `/admin/errors`, `/admin/users`) queries LangSmith directly for cost, p50/p95 latency, error rate, and a per-member cost breakdown — no separate metrics store to maintain.
@@ -165,6 +177,8 @@ to apply.
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `FEEDBACK_CASES_ENABLED` | Lets admins turn thumbs-down answers into [test cases](#test-cases-from-feedback). Off by default. Needs `DATABASE_URL`, the migrations and LangSmith |
 | `GROUPS_ENABLED` | Lets admins share documents with [groups of members](#retrieval-isolation-tenant--per-document-sharing). Off by default. Needs `DATABASE_URL` and the migrations. Turning it off hides documents shared only with a group |
+| `DEMO_ENABLED` | Shows a [Try the demo](#public-demo) button that needs no account. Off by default. Needs `REDIS_URL` and the sample documents |
+| `DEMO_QUESTIONS_PER_VISITOR`, `DEMO_QUESTIONS_PER_IP`, `DEMO_QUESTIONS_PER_DAY`, `DEMO_MONTHLY_TOKEN_BUDGET` | Demo limits: questions per 24 hours for one session (10), one IP address (20) and all visitors (100), and LLM tokens per month for all visitors (1,000,000). `0` turns a limit off |
 | `GOOGLE_SERVICE_ACCOUNT_JSON`, `DRIVE_SYNC_INTERVAL_MINUTES` | Lets admins [sync Google Drive folders](#google-drive-folders): the JSON key of a service account, and how often to check (default 15). Off when empty. Needs `DATABASE_URL`, the migrations and `S3_VERSIONS_BUCKET_NAME` |
 | `MCP_ENABLED` | Lets users connect AI tools to the documents they may read (see [MCP](#mcp-mcp)). Off by default: those tools receive document text. Needs `DATABASE_URL` and the migrations |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
@@ -294,6 +308,7 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 | `POST /auth/confirm` | Confirm signup with the emailed code |
 | `POST /auth/login` / `POST /auth/refresh` / `POST /auth/logout` | Session management (httpOnly cookies) |
 | `GET /auth/me` | Current session's user/org/role |
+| `GET /auth/demo` / `POST /auth/demo` | Whether the [public demo](#public-demo) is on / start a demo session |
 | `POST /auth/forgot-password` / `POST /auth/reset-password` | Password reset |
 
 ### Chat (`/chat`, `/conversations`)

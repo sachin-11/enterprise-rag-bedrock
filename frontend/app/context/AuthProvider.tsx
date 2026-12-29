@@ -9,6 +9,7 @@ import {
   me as apiMe,
   SESSION_EXPIRED_EVENT,
   signup as apiSignup,
+  startDemo as apiStartDemo,
   type AuthUser,
 } from "../lib/auth";
 
@@ -22,6 +23,7 @@ interface AuthContextValue {
   signup: (email: string, password: string, orgSlug: string) => Promise<void>;
   confirmSignup: (email: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
+  startDemo: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -49,16 +51,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [retry]);
 
   const showToast = useToast();
-  const isLoggedIn = useRef(false);
+  const lastUser = useRef<AuthUser | null>(null);
   useEffect(() => {
-    isLoggedIn.current = user !== null;
+    lastUser.current = user;
   }, [user]);
 
   useEffect(() => {
     const handleExpired = () => {
       // Also fires for visitors who never logged in, and once per failed request.
-      if (isLoggedIn.current) showToast("Your session has ended. Please log in again.", "error");
-      isLoggedIn.current = false;
+      if (lastUser.current?.is_demo) showToast("Your demo session has ended. You can start a new one.", "error");
+      else if (lastUser.current) showToast("Your session has ended. Please log in again.", "error");
+      lastUser.current = null;
       setUser(null);
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
@@ -84,8 +87,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  const startDemo = useCallback(async () => {
+    setUser(await apiStartDemo());
+    setError(null);
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, loading, error, retry, login, signup, confirmSignup, logout }}>
+    <AuthContext.Provider value={{ user, loading, error, retry, login, signup, confirmSignup, logout, startDemo }}>
       {children}
     </AuthContext.Provider>
   );

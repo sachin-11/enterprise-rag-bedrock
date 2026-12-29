@@ -20,6 +20,7 @@ from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.redis import get_redis_client
+from app.models.context import DEMO_TENANT_ID
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,12 @@ def _key(tenant_id: str, day: date) -> str:
     return f"llm-tokens:{tenant_hash}:{day:%Y-%m}"
 
 
+def _limit(tenant_id: str) -> int:
+    if tenant_id == DEMO_TENANT_ID:
+        return settings.demo_monthly_token_budget
+    return settings.tenant_monthly_token_budget
+
+
 def bind_tenant(tenant_id: str) -> None:
     """Charges the model calls of the current request, and its background work, to this organization."""
     _tenant_id.set(tenant_id)
@@ -57,7 +64,7 @@ def bind_tenant(tenant_id: str) -> None:
 def record_tokens(tokens: int) -> None:
     """Never raises: the answer has been paid for already and must reach the user."""
     tenant_id = _tenant_id.get()
-    if tenant_id is None or tokens <= 0 or settings.tenant_monthly_token_budget <= 0:
+    if tenant_id is None or tokens <= 0 or _limit(tenant_id) <= 0:
         return
     key = _key(tenant_id, _today())
     try:
@@ -72,7 +79,7 @@ def record_tokens(tokens: int) -> None:
 def get_status(tenant_id: str) -> BudgetStatus:
     today = _today()
     resets_on = date(today.year + today.month // 12, today.month % 12 + 1, 1)
-    limit = settings.tenant_monthly_token_budget
+    limit = _limit(tenant_id)
     if limit <= 0:
         return BudgetStatus(limit=0, used=None, resets_on=resets_on)
     try:

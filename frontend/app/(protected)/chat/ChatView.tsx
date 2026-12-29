@@ -384,6 +384,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           <div className="flex min-h-full items-center justify-center">
             <EmptyState
               isAdmin={user?.is_admin ?? false}
+              isDemo={user?.is_demo ?? false}
               documents={documents}
               chosenDocument={chosenDocument}
               onAsk={(question) => void ask(question)}

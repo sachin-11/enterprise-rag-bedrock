@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Footer, REPO_URL } from "./components/Footer";
 import { ProductPreview } from "./components/ProductPreview";
 import { RedirectSignedIn } from "./components/RedirectSignedIn";
+import { TryDemoButton } from "./components/TryDemoButton";
 
 const features = [
   {
@@ -70,6 +71,7 @@ export default function Home() {
             Log in
           </Link>
         </div>
+        <TryDemoButton className="mt-4 w-full max-w-xs" />
 
         <div className="mt-10 w-full max-w-4xl">
           <ProductPreview />

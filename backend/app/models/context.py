@@ -5,6 +5,11 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
+# The public demo's organization. Nobody can sign up as it: ORG_SLUG_PATTERN
+# doesn't allow an underscore.
+DEMO_TENANT_ID = "demo_company"
+
+
 class ChannelType(StrEnum):
     WEB = "web"
     SLACK = "slack"
@@ -46,6 +51,10 @@ class RequestContext(BaseModel):
     @property
     def is_admin(self) -> bool:
         return self.role is Role.ADMIN
+
+    @property
+    def is_demo(self) -> bool:
+        return self.tenant_id == DEMO_TENANT_ID
 
     @property
     def correlation_id(self) -> str:

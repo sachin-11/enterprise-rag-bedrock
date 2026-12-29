@@ -53,7 +53,7 @@ def _require_enabled() -> None:
 
 @router.get("/tokens", response_model=TokenListResponse)
 async def list_tokens(context: RequestContext = Depends(get_request_context)) -> TokenListResponse:
-    if not settings.mcp_enabled:
+    if not settings.mcp_enabled or context.is_demo:
         return TokenListResponse(enabled=False, tokens=[])
     return TokenListResponse(enabled=True, tokens=await run_in_threadpool(api_token_service.list_tokens, context))
 
@@ -64,6 +64,8 @@ async def list_tokens(context: RequestContext = Depends(get_request_context)) ->
 async def create_token(
     payload: CreateTokenRequest, response: Response, context: RequestContext = Depends(get_request_context)
 ) -> CreatedToken:
+    if context.is_demo:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "AI tools can't be connected to the demo.")
     response.headers["Cache-Control"] = "no-store"
     try:
         return await run_in_threadpool(api_token_service.create_token, context, payload.name)

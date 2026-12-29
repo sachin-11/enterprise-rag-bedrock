@@ -22,7 +22,7 @@ from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
 from app.models.chat import NOT_FOUND_MESSAGE, ChatQueryRequest, FeedbackRequest, SourceCitation, is_not_found
 from app.models.user import MessageResponse
-from app.services import cache_service, error_watchdog_service, online_eval_service
+from app.services import cache_service, demo_service, error_watchdog_service, online_eval_service
 from app.services.agentic_search_service import search_further
 from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
 from app.services.conversation_repository import (
@@ -518,6 +518,11 @@ async def chat_query(
     context: RequestContext = Depends(get_llm_context),
 ) -> StreamingResponse:
     tenant_id = context.tenant_id
+    if context.is_demo and len(payload.query) > demo_service.MAX_QUESTION_LENGTH:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Questions in the demo can have up to {demo_service.MAX_QUESTION_LENGTH} characters.",
+        )
     plan = plan_request(
         OrchestratorInput(context=context, message=payload.query, conversation_id=payload.conversation_id)
     )
@@ -579,7 +584,7 @@ async def chat_query(
     # needs to survive past the response's own return.
     watchdog_state = {"had_error": False, "error_detail": "", "run_id": None}
     # Same idea for the online eval. Only a sampled answer fills these in.
-    online_eval_sampled = plan.route is RouteType.RAG and online_eval_service.should_sample()
+    online_eval_sampled = plan.route is RouteType.RAG and not context.is_demo and online_eval_service.should_sample()
     online_eval_args: dict = {}
 
     async def save_turn(answer: str, sources: list[SourceCitation], run_id: str | None) -> str:
@@ -694,6 +699,8 @@ async def chat_query(
         # `background` contract) — adds zero latency to what the failing user
         # sees. See app/services/error_watchdog_service.py for the retry-cap/
         # cooldown/notify logic; this is only the trigger site.
+        if context.is_demo:  # it costs model calls, and the demo has no admin to notify
+            return
         if not settings.error_watchdog_enabled or not watchdog_state["had_error"] or not watchdog_state["run_id"]:
             return
         await error_watchdog_service.investigate_error(
