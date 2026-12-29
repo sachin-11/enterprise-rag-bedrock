@@ -51,6 +51,8 @@ const ACTION_LABELS: Record<string, string> = {
   api_token_created: "created an AI tool token",
   api_token_deleted: "deleted an AI tool token",
   ticket_resolved: "resolved a ticket",
+  eval_case_saved: "saved a test case from feedback",
+  eval_case_deleted: "deleted a test case from feedback",
   copilot_retry: "retried a failed question with the assistant",
   copilot_notified: "had the assistant send an email",
   auto_retry_succeeded: "retried a failed question, and it worked",

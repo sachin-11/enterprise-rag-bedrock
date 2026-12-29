@@ -160,6 +160,7 @@ to apply.
 | `TENANT_MONTHLY_TOKEN_BUDGET` | LLM tokens each organization may use per calendar month, counted in Redis; then questions get a 429 until the next month. `0` (default) means no limit |
 | `WORKER_THREADS` | Blocking calls (AWS, rerank, query rewriting, database) one backend process can wait on at once; default `120`. See [Load test](#load-test) |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
+| `FEEDBACK_CASES_ENABLED` | Lets admins turn thumbs-down answers into [test cases](#test-cases-from-feedback). Off by default. Needs `DATABASE_URL`, the migrations and LangSmith |
 | `MCP_ENABLED` | Lets users connect AI tools to the documents they may read (see [MCP](#mcp-mcp)). Off by default: those tools receive document text. Needs `DATABASE_URL` and the migrations |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
@@ -239,6 +240,18 @@ Security passed 13/13 before and after. These are small synthetic sets over a 12
 - `tests/test_evaluation.py` runs the access attacks offline against a vector store that ignores its filter, so only the app's own ACL checks are protecting the data.
 - The eval corpus contains one deliberately poisoned document. Prefer a non-production Knowledge Base.
 
+### Test cases from feedback
+
+With `FEEDBACK_CASES_ENABLED`, an admin sees the organization's thumbs-down answers on the Quality tab and writes the correct answer, or marks that the documents don't have it. The case keeps the question, its conversation and who asked, so it still works after the LangSmith trace expires. Run an organization's cases with:
+
+```bash
+poetry run python scripts/run_eval.py --suite quality --dataset feedback --tenant <org> --skip-ragas   # paid model calls
+```
+
+- Each question is asked as the person who asked it, so the same document access applies. Someone who has lost access to a document since then may now get a different, correct answer.
+- The run lists every case that is still wrong; `--gate` makes that fail. Retrieval isn't scored, because no passage is labelled.
+- Reports hold real questions and document text, so they go to `backend/eval/private/`, which git ignores and the dashboard doesn't read. These runs aren't traced, so they don't count as the organization's usage.
+
 ### Live answers
 
 Set `ONLINE_EVAL_SAMPLE_RATE` (for example `0.05`) to have an LLM judge check that share of real answers after they are sent: are they supported by the retrieved text, do they address the question, and do they give the requested fact. Scores are stored as LangSmith feedback and shown on the admin dashboard, and admins are emailed when fewer than 80% of the last 20 checked answers are supported. It is off by default, costs one model call per checked answer, and stops at `ONLINE_EVAL_MAX_PER_DAY`. The cap and alert window are per process and reset on restart.
@@ -307,6 +320,14 @@ Asking in chat ("create a ticket: my laptop won't start") saves a draft. Only it
 | `POST /tickets/{id}/confirm` | Creates the ticket. Safe to repeat: the ticket ID is the idempotency key |
 | `POST /tickets/{id}/cancel` | Discards a draft |
 | `GET /admin/tickets`, `POST /admin/tickets/{id}/resolve` | Org admins only |
+
+### Test cases (`/admin`)
+
+| Endpoint | What it does |
+|---|---|
+| `GET /admin/downvoted-answers` | Thumbs-down answers nobody has reviewed. Org admins only, like the rest |
+| `POST /admin/downvoted-answers/{run_id}/dismiss` | Takes one off the list |
+| `GET /admin/eval-cases`, `PUT/DELETE /admin/eval-cases/{run_id}` | The saved test cases. `DELETE` also undoes a dismissal |
 
 ### MCP (`/mcp`)
 

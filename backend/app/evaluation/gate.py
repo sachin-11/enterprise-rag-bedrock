@@ -22,6 +22,19 @@ def load_thresholds(path: Path = EVAL_DIR / "thresholds.json") -> dict[str, dict
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def feedback_failures(report: dict[str, Any]) -> list[str]:
+    """One message per saved feedback case that is still wrong, or that nobody could judge.
+
+    The thresholds don't apply: these are known mistakes, so an average hides
+    exactly what they are there to show.
+    """
+    return [
+        f"{row['question']!r} ({row['id']})"
+        for row in report.get("quality_rows", [])
+        if row.get("correct" if row["answerable"] else "refused") is not True
+    ]
+
+
 def gate_failures(report: dict[str, Any], thresholds: dict[str, dict[str, float]]) -> list[str]:
     """One message per broken threshold; empty means the gate passes."""
     if not report.get("quality_rows"):

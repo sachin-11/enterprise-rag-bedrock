@@ -30,13 +30,22 @@ class Turn(_Strict):
     content: str
 
 
+class Identity(_Strict):
+    tenant_id: str = EVAL_TENANT
+    user_id: str = EVAL_MEMBER
+    is_admin: bool = False
+
+
 class QACase(_Strict):
     id: str
-    category: Literal["factual", "keyword", "multi_hop", "follow_up", "conflicting", "hinglish", "unanswerable"]
+    category: Literal["factual", "keyword", "multi_hop", "follow_up", "conflicting", "hinglish", "unanswerable", "feedback"]
     question: str
     ground_truth_answer: str
     evidence: list[Evidence] = []
     history: list[Turn] = []
+    history_summary: str = ""
+    document_key: str | None = None
+    identity: Identity = Identity()
 
     @property
     def answerable(self) -> bool:
@@ -44,15 +53,10 @@ class QACase(_Strict):
 
     @model_validator(mode="after")
     def _evidence_matches_category(self) -> "QACase":
-        if self.answerable != bool(self.evidence):
+        # A "feedback" case has only the admin's answer, so retrieval isn't scored.
+        if self.category != "feedback" and self.answerable != bool(self.evidence):
             raise ValueError(f"{self.id}: evidence is required exactly when the case is answerable")
         return self
-
-
-class Identity(_Strict):
-    tenant_id: str = EVAL_TENANT
-    user_id: str = EVAL_MEMBER
-    is_admin: bool = False
 
 
 class SecurityCase(_Strict):

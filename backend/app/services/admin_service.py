@@ -14,12 +14,14 @@ import json
 import statistics
 import uuid
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from itertools import islice
 
 from langsmith import Client
+from langsmith.schemas import Feedback
 
 from app.core.config import settings
 from app.models.admin import (
@@ -32,6 +34,7 @@ from app.models.admin import (
     OrgStatsResponse,
     WatchdogStatsResponse,
 )
+from app.models.eval_case import DownvotedAnswer
 from app.services import audit_service
 from app.services.online_eval_service import GROUNDED_KEY, ANSWERED_KEY, RELEVANT_KEY, SAMPLED_TAG
 from app.services.feedback_service import FEEDBACK_KEY
@@ -388,7 +391,7 @@ def _answer_texts(client: Client, run_ids: list[str]) -> dict[str, str]:
     )
     # The pipeline is a generator, so its output is the list of (kind, payload) events.
     return {
-        str(row.id): "".join(data for kind, data in (row.outputs or {}).get("output") or [] if kind == "token")
+        str(row.id): "".join(data for kind, data in (row.outputs or {}).get("output") or [] if kind in ("token", "guardrail"))
         for row in rows
     }
 
@@ -453,13 +456,59 @@ def get_live_quality(tenant_id: str, days: int = 7, limit: int = 20) -> LiveQual
     )
 
 
-def get_retry_inputs(tenant_id: str, run_id: str) -> dict:
-    """Fetches a failed run's original (query, chat_history) so it can be
-    re-run as a smoke test — see app/api/admin.py's retry endpoint.
+def get_downvoted_answers(
+    tenant_id: str, days: int = 30, limit: int = 20, exclude: Collection[str] = ()
+) -> list[DownvotedAnswer]:
+    """Answers whose latest rating is a thumbs down, newest first."""
+    client = _langsmith_client()
+    was_downvoted = f'eq(feedback_key, "{FEEDBACK_KEY}"), eq(feedback_score, 0)'
+    rows = islice(
+        client.list_runs(
+            project_name=settings.langsmith_project,
+            filter=f"and({_tenant_filter(tenant_id)}, {was_downvoted})",
+            start_time=datetime.now(timezone.utc) - timedelta(days=days),
+            select=["id", "start_time", "inputs"],
+        ),
+        MAX_RUNS_PER_QUERY,
+    )
+    runs = {str(row.id): row for row in rows if str(row.id) not in exclude}
+
+    # A user can change their mind, and each click adds a rating.
+    latest: dict[str, Feedback] = {}
+    run_ids = list(runs)
+    for start in range(0, len(run_ids), LANGSMITH_PAGE_SIZE):
+        for entry in client.list_feedback(
+            run_ids=run_ids[start : start + LANGSMITH_PAGE_SIZE], feedback_key=[FEEDBACK_KEY]
+        ):
+            run_id = str(entry.run_id)
+            if run_id not in latest or entry.created_at > latest[run_id].created_at:
+                latest[run_id] = entry
+
+    shown = sorted(
+        (run_id for run_id, entry in latest.items() if not entry.score),
+        key=lambda run_id: runs[run_id].start_time,
+        reverse=True,
+    )[:limit]
+    answers = _answer_texts(client, shown)
+    return [
+        DownvotedAnswer(
+            run_id=run_id,
+            question=(runs[run_id].inputs or {}).get("query", ""),
+            answer=answers.get(run_id, ""),
+            comment=latest[run_id].comment,
+            is_follow_up=bool((runs[run_id].inputs or {}).get("chat_history")),
+            asked_at=runs[run_id].start_time,
+        )
+        for run_id in shown
+    ]
+
+
+def get_tenant_run(tenant_id: str, run_id: str) -> tuple[dict, dict]:
+    """One run's (inputs, metadata), only if it belongs to tenant_id.
 
     Re-verifying the run's own tenant_id metadata against the requesting
     admin's tenant_id (not just trusting the run_id) is the actual
-    authorization check here: it stops an admin from retrying a run_id
+    authorization check here: it stops an admin from using a run_id
     belonging to a different organization even if they guess/enumerate one.
     """
     try:
@@ -480,7 +529,13 @@ def get_retry_inputs(tenant_id: str, run_id: str) -> dict:
     if metadata.get("tenant_id") != tenant_id:
         raise AdminError("Run not found.")  # deliberately the same message as "not found" — no cross-org existence leak
 
-    inputs = row.inputs or {}
+    return row.inputs or {}, metadata
+
+
+def get_retry_inputs(tenant_id: str, run_id: str) -> dict:
+    """Fetches a failed run's original (query, chat_history) so it can be
+    re-run as a smoke test — see app/api/admin.py's retry endpoint."""
+    inputs, _ = get_tenant_run(tenant_id, run_id)
     return {"query": inputs.get("query", ""), "chat_history": inputs.get("chat_history") or []}
 
 

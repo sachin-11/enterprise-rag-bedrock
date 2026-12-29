@@ -48,5 +48,8 @@ next-env.d.ts.bak
 .DS_Store
 Thumbs.db
 
+# Eval reports with real users' questions
+backend/eval/private/
+
 # Playwright
 frontend/test-results/

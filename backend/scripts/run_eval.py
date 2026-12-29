@@ -4,6 +4,9 @@ Suites (--suite, default all):
   router    route accuracy on eval/router_cases.json. No AWS or model calls.
   quality   eval/test_qa.json: retrieval metrics (Recall/MRR/NDCG before and
             after rerank), refusal behaviour, correctness, citations, ragas.
+            With --dataset feedback --tenant <org>, the test cases that org's
+            admins made from downvoted answers. Each runs as the person who
+            asked, on the org's real documents.
   security  eval/security_cases.json: cross-tenant, document ACL and prompt
             injection attacks, each checked against a positive control.
 
@@ -20,6 +23,8 @@ after, and compare the two report files.
 Output:
   eval/report_<timestamp>.json   everything: config, summary, one row per case
   eval/results_<timestamp>.json  ragas rows only, read by the admin dashboard
+  eval/private/                  both, for --dataset feedback: real questions and
+                                 documents, so git and the dashboard skip them
 
 The Anthropic API has no embeddings, so --judge-provider anthropic uses OpenAI's
 for ragas' answer_relevancy, and leaves it unscored without OPENAI_API_KEY.
@@ -43,8 +48,10 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -55,11 +62,12 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from app.evaluation.dataset import (  # noqa: E402
     EVAL_DIR,
+    QACase,
     load_qa_cases,
     load_router_cases,
     load_security_cases,
 )
-from app.evaluation.gate import gate_failures, load_thresholds  # noqa: E402
+from app.evaluation.gate import feedback_failures, gate_failures, load_thresholds  # noqa: E402
 from app.evaluation.metrics import mean  # noqa: E402
 
 # Tune settings on "dev" only. "holdout" exists to check a finished change, and
@@ -67,6 +75,8 @@ from app.evaluation.metrics import mean  # noqa: E402
 # facts from several documents at once: run it with AGENTIC_SEARCH_ENABLED on and
 # off to see what the extra searches are worth.
 QA_DATASETS = {"dev": "test_qa.json", "holdout": "holdout_qa.json", "hard": "hard_qa.json"}
+FEEDBACK_DATASET = "feedback"
+PRIVATE_DIR = EVAL_DIR / "private"
 RAGAS_COLUMNS = ["faithfulness", "answer_relevancy", "context_precision", "context_recall"]
 RETRIEVAL_COLUMNS = [
     "retrieved_recall",
@@ -131,8 +141,20 @@ def summarize_quality(rows: list[dict]) -> dict[str, Any]:
     }
 
 
+def _qa_cases(args: argparse.Namespace) -> list[QACase]:
+    if args.dataset == FEEDBACK_DATASET:
+        from app.services.eval_case_service import load_feedback_cases
+
+        cases = load_feedback_cases(args.tenant)
+    else:
+        cases = load_qa_cases(EVAL_DIR / QA_DATASETS[args.dataset])
+    return [c for c in cases if args.category in (None, c.category)][: args.limit]
+
+
 async def run_cases(suites: set[str], args: argparse.Namespace) -> tuple[list[dict], list[dict]]:
     """All model and AWS work except ragas, at most --concurrency cases at a time."""
+    from langsmith import tracing_context
+
     from app.core.config import settings
     from app.core.llm import get_chat_llm
     from app.evaluation.runner import evaluate_qa_case, run_pipeline, score_security
@@ -155,12 +177,16 @@ async def run_cases(suites: set[str], args: argparse.Namespace) -> tuple[list[di
 
     quality_rows: list[dict] = []
     if "quality" in suites:
-        cases = [c for c in load_qa_cases(EVAL_DIR / QA_DATASETS[args.dataset]) if args.category in (None, c.category)][: args.limit]
+        cases = _qa_cases(args)
+        if not cases:
+            raise SystemExit("No matching test cases.")
         judge = get_chat_llm("judge", temperature=0.0, provider=args.judge_provider)
         print(f"Quality: {len(cases)} case(s)")
-        quality_rows = await asyncio.gather(
-            *(limited(c.id, lambda c=c: evaluate_qa_case(c, settings.bedrock_kb_id, judge)) for c in cases)
-        )
+        # Traces of feedback cases would count as the org's real questions on its dashboard.
+        with tracing_context(enabled=False) if args.dataset == FEEDBACK_DATASET else nullcontext():
+            quality_rows = await asyncio.gather(
+                *(limited(c.id, lambda c=c: evaluate_qa_case(c, settings.bedrock_kb_id, judge)) for c in cases)
+            )
 
     security_rows: list[dict] = []
     if "security" in suites:
@@ -263,17 +289,19 @@ def add_ragas_scores(rows: list[dict], judge_provider: str) -> list[dict]:
 def run_config(args: argparse.Namespace) -> dict[str, Any]:
     """What was under test; two scores can't be compared without it."""
     from app.api.chat import MIN_RELEVANCE_SCORE, RERANK_TOP_N, RETRIEVE_TOP_K
+    from app.api.health import VERSION
     from app.core.config import settings
     from app.core.llm import _model_id
 
     def git(*command: str) -> str:
         return subprocess.run(["git", *command], cwd=BACKEND_DIR, capture_output=True, text=True).stdout.strip()
 
+    has_git = shutil.which("git") is not None  # the deployed image has none, only VERSION
     return {
         "label": args.label,
         "dataset": args.dataset,
-        "git_commit": git("rev-parse", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
+        "git_commit": git("rev-parse", "HEAD") if has_git else VERSION,
+        "git_dirty": has_git and bool(git("status", "--porcelain")),
         "llm_provider": settings.llm_provider,
         "answer_model": _model_id("answer", settings.llm_provider),
         "fast_model": _model_id("fast", settings.llm_provider),
@@ -330,6 +358,12 @@ def has_failures(report: dict[str, Any]) -> bool:
 
 
 def exit_code(report: dict[str, Any], gate: bool) -> int:
+    if report.get("config", {}).get("dataset") == FEEDBACK_DATASET:
+        failures = feedback_failures(report)
+        print(f"\n=== Wrong or not judged: {len(failures)} of {len(report['quality_rows'])} ===")
+        for failure in failures:
+            print(f"  ! {failure}")
+        return int(has_failures(report) or (gate and bool(failures)))
     failures = gate_failures(report, load_thresholds()) if gate else []
     if gate:
         print("\n=== Gate: " + ("FAIL" if failures else "thresholds met") + " ===")
@@ -365,7 +399,8 @@ def main() -> int:
     sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=["all", "router", "quality", "security"], default="all")
-    parser.add_argument("--dataset", choices=list(QA_DATASETS), default="dev", help="Quality suite: which cases")
+    parser.add_argument("--dataset", choices=[*QA_DATASETS, FEEDBACK_DATASET], default="dev", help="Quality suite: which cases")
+    parser.add_argument("--tenant", help="The organization whose cases --dataset feedback runs")
     parser.add_argument("--category", help="Quality suite: only this category, e.g. unanswerable")
     parser.add_argument("--limit", type=_positive_int, help="Quality suite: only the first N cases")
     parser.add_argument("--skip-ragas", action="store_true", help="Skip ragas, the slowest and costliest part")
@@ -388,6 +423,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.gate and (args.suite in ("router", "security") or args.category or args.limit):
         parser.error("--gate needs the whole quality suite: drop --category/--limit, use --suite quality or all")
+    if (args.dataset == FEEDBACK_DATASET) != bool(args.tenant):
+        parser.error("--dataset feedback and --tenant go together")
+    if args.dataset == FEEDBACK_DATASET and args.suite != "quality":
+        parser.error("--dataset feedback needs --suite quality")
     if args.check_report:
         report = json.loads(args.check_report.read_text(encoding="utf-8"))
         print_report(report)
@@ -408,7 +447,9 @@ def main() -> int:
         return int(has_failures(report))
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    report_path = EVAL_DIR / f"report_{timestamp}.json"
+    report_dir = PRIVATE_DIR if args.dataset == FEEDBACK_DATASET else EVAL_DIR
+    report_dir.mkdir(exist_ok=True)
+    report_path = report_dir / f"report_{timestamp}.json"
     report = {"ran_at": timestamp, "config": run_config(args), **report}
     quality_rows, security_rows = asyncio.run(run_cases(suites, args))
     if security_rows:
