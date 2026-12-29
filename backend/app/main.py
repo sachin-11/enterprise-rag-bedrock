@@ -16,6 +16,7 @@ from app.api.chat import router as chat_router
 from app.api.channels import router as channels_router
 from app.api.conversations import router as conversations_router
 from app.api.documents import router as documents_router
+from app.api.groups import router as groups_router
 from app.api.health import router as health_router
 from app.api.mcp import router as mcp_router
 from app.api.eval_cases import router as eval_cases_router
@@ -113,5 +114,6 @@ app.include_router(channels_router)
 app.include_router(conversations_router)
 app.include_router(admin_router)
 app.include_router(eval_cases_router)
+app.include_router(groups_router)
 app.include_router(tickets_router)
 app.include_router(mcp_router)

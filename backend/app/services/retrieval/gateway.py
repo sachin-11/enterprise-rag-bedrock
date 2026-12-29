@@ -4,6 +4,7 @@ from langsmith import traceable
 
 from app.models.context import RequestContext
 from app.services.bedrock_kb_service import KBRetrievalResult, retrieve_from_kb
+from app.services.group_service import access_ids
 from app.services.retrieval.authorizer import filter_authorized_results, filter_current_document_acl
 
 
@@ -24,6 +25,7 @@ def retrieve_authorized_evidence(
         context.is_admin,
         top_k,
         document_key,
+        frozenset() if context.is_admin else access_ids(context),
     )
     candidates = filter_authorized_results(candidates, context)
     return filter_current_document_acl(candidates, context)

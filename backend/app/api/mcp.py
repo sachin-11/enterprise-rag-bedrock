@@ -126,7 +126,7 @@ def _list_documents(context: RequestContext, _: _NoArguments) -> str:
     try:
         files = _list_tenant_files(context.tenant_id)
         if not context.is_admin:
-            files = _filter_files_for_member(context.user_id, files)
+            files = _filter_files_for_member(context, files)
     except (BotoCoreError, ClientError) as exc:
         logger.exception("MCP listing failed (tenant=%s correlation=%s)", context.tenant_id, context.correlation_id)
         raise _ToolError("The documents couldn't be listed right now. Please try again.") from exc

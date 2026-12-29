@@ -210,7 +210,7 @@ def documents(monkeypatch):
     shared = {"handbook.pdf": ["alice"], "salaries.pdf": []}
     searches = []
 
-    def retrieve(query, kb_id, tenant_id, user_id, is_admin, top_k, document_key):
+    def retrieve(query, kb_id, tenant_id, user_id, is_admin, top_k, document_key, shared_with_any=()):
         searches.append((query, tenant_id, user_id, is_admin))
         # As if the search index had not yet heard that salaries.pdf is no longer shared.
         return [

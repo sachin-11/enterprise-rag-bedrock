@@ -8,6 +8,7 @@ module only starts/polls ingestion jobs, it never provisions infrastructure.
 from __future__ import annotations
 
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import quote
@@ -217,7 +218,9 @@ def _only_document(access_filter: dict, document_key: str) -> dict:
     return {"andAll": [*required, {"equals": {"key": SOURCE_URI_METADATA_KEY, "value": uri}}]}
 
 
-def _build_retrieval_filter(tenant_id: str, user_id: str, is_admin: bool) -> dict:
+def _build_retrieval_filter(
+    tenant_id: str, user_id: str, is_admin: bool, shared_with_any: Collection[str] = ()
+) -> dict:
     tenant_filter = {"equals": {"key": TENANT_ID_METADATA_KEY, "value": tenant_id}}
     if is_admin:
         # Admins see every document in their org regardless of per-document
@@ -227,9 +230,9 @@ def _build_retrieval_filter(tenant_id: str, user_id: str, is_admin: bool) -> dic
         return tenant_filter
 
     # Non-admins only see documents they uploaded themselves or that were
-    # explicitly shared with them. Documents uploaded before this feature
-    # shipped have no uploaded_by/shared_with attribute at all (known v1
-    # gap, not solved) — they fail BOTH clauses below and become invisible
+    # shared with them or a group of theirs (shared_with_any). Documents
+    # uploaded before this feature shipped have no uploaded_by/shared_with attribute at all (known v1
+    # gap, not solved) — they fail EVERY clause below and become invisible
     # to non-admins until re-uploaded, which is the fail-safe direction.
     return {
         "andAll": [
@@ -237,7 +240,10 @@ def _build_retrieval_filter(tenant_id: str, user_id: str, is_admin: bool) -> dic
             {
                 "orAll": [
                     {"equals": {"key": UPLOADED_BY_METADATA_KEY, "value": user_id}},
-                    {"listContains": {"key": SHARED_WITH_METADATA_KEY, "value": user_id}},
+                    *(
+                        {"listContains": {"key": SHARED_WITH_METADATA_KEY, "value": access_id}}
+                        for access_id in sorted({user_id, *shared_with_any})
+                    ),
                 ]
             },
         ]
@@ -253,6 +259,7 @@ def retrieve_from_kb(
     is_admin: bool,
     top_k: int = 20,
     document_key: Optional[str] = None,
+    shared_with_any: Collection[str] = (),
 ) -> list[KBRetrievalResult]:
     """Query kb_id's managed vector store, scoped to tenant_id and, for
     non-admins, to documents they uploaded or that were explicitly shared
@@ -268,10 +275,11 @@ def retrieve_from_kb(
     leakage). The uploaded_by/shared_with clause is the equivalent boundary
     for per-document sharing within a tenant — same fail-safe direction.
 
+    shared_with_any: the member's groups, whose documents they may read too.
     document_key (an S3 key) limits the search to that one document. It is
     added to the clauses above, so it can't give access to anything.
     """
-    access_filter = _build_retrieval_filter(tenant_id, user_id, is_admin)
+    access_filter = _build_retrieval_filter(tenant_id, user_id, is_admin, shared_with_any)
     client = get_bedrock_agent_runtime_client()
     try:
         response = client.retrieve(

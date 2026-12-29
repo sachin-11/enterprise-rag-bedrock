@@ -216,7 +216,7 @@ def retrieval(monkeypatch):
     """Records which document each search was limited to, and returns a weak match."""
     seen = []
 
-    def retrieve(query, kb_id, tenant_id, user_id, is_admin, top_k, document_key):
+    def retrieve(query, kb_id, tenant_id, user_id, is_admin, top_k, document_key, shared_with_any=()):
         seen.append(document_key)
         return [replace(chat.FAKE_KB["tenant-a"][0], score=0.001)]
 
