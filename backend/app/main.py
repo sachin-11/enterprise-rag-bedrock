@@ -97,6 +97,9 @@ async def correlation_context(request, call_next):
     finally:
         reset_correlation_id(token)
 
+# Before CORS, which then wraps it: without CORS headers a browser can't read the 429's message.
+app.add_middleware(RateLimitMiddleware)
+
 # allow_credentials is required for the session cookies set by /auth/* to be
 # sent back on cross-origin requests — note this only works with an explicit
 # allow_origins list, never "*" (browsers reject wildcard + credentials).
@@ -110,7 +113,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(RateLimitMiddleware)
 
 
 @app.exception_handler(LangSmithError)

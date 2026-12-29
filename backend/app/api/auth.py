@@ -2,11 +2,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.core.dependencies import ID_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, USERNAME_COOKIE, get_request_context
+from app.core.dependencies import (
+    DEMO_COOKIE,
+    ID_TOKEN_COOKIE,
+    REFRESH_TOKEN_COOKIE,
+    USERNAME_COOKIE,
+    get_request_context,
+)
 from app.models.context import RequestContext
 from app.models.user import (
     AuthUserResponse,
     ConfirmRequest,
+    DemoStatusResponse,
     ForgotPasswordRequest,
     InvitePreviewResponse,
     JoinRequest,
@@ -15,7 +22,7 @@ from app.models.user import (
     ResetPasswordRequest,
     SignupRequest,
 )
-from app.services import auth_service, invite_service
+from app.services import auth_service, demo_service, invite_service
 from app.services.auth_service import AuthError
 from app.services.invite_service import InviteError
 
@@ -67,9 +74,15 @@ def _set_session_cookies(response: Response, *, id_token: str, refresh_token: st
         )
 
 
+def _delete_cookie(response: Response, name: str) -> None:
+    # With the attributes it was set with: across sites, browsers ignore a
+    # Set-Cookie that isn't SameSite=None, and the cookie would stay.
+    response.delete_cookie(name, httponly=True, secure=settings.cookie_secure, samesite=_COOKIE_SAMESITE)
+
+
 def _clear_session_cookies(response: Response) -> None:
-    for cookie_name in (ID_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, USERNAME_COOKIE):
-        response.delete_cookie(cookie_name)
+    for cookie_name in (ID_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, USERNAME_COOKIE, DEMO_COOKIE):
+        _delete_cookie(response, cookie_name)
 
 
 @router.post("/signup", response_model=MessageResponse, status_code=status.HTTP_201_CREATED)
@@ -155,6 +168,7 @@ async def login(payload: LoginRequest, response: Response) -> AuthUserResponse:
     _set_session_cookies(
         response, id_token=tokens.id_token, refresh_token=tokens.refresh_token, username=claims.user_id
     )
+    _delete_cookie(response, DEMO_COOKIE)
     return AuthUserResponse(email=claims.email, tenant_id=claims.tenant_id, is_admin=claims.is_admin)
 
 
@@ -184,10 +198,48 @@ async def logout(request: Request, response: Response) -> MessageResponse:
         except AuthError:
             pass  # best-effort — cookies are cleared regardless so the client is logged out either way
 
+    demo_token = request.cookies.get(DEMO_COOKIE)
+    if demo_token:
+        await run_in_threadpool(demo_service.end_session, demo_token)
+
     _clear_session_cookies(response)
     return MessageResponse(message="Logged out.")
 
 
 @router.get("/me", response_model=AuthUserResponse, status_code=status.HTTP_200_OK)
 async def me(current_user: RequestContext = Depends(get_request_context)) -> AuthUserResponse:
-    return AuthUserResponse(email=current_user.email, tenant_id=current_user.tenant_id, is_admin=current_user.is_admin)
+    return AuthUserResponse(
+        email=current_user.email,
+        tenant_id=current_user.tenant_id,
+        is_admin=current_user.is_admin,
+        is_demo=current_user.is_demo,
+    )
+
+
+@router.get("/demo", response_model=DemoStatusResponse)
+async def demo_status() -> DemoStatusResponse:
+    return DemoStatusResponse(enabled=settings.demo_enabled)
+
+
+@router.post("/demo", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+async def start_demo(response: Response) -> None:
+    """Signs the browser in as a new demo visitor. No account or password is involved."""
+    if not settings.demo_enabled:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The demo isn't turned on.")
+    try:
+        token = await run_in_threadpool(demo_service.start_session)
+    except demo_service.DemoUnavailableError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "The demo is unavailable right now. Please try again."
+        ) from exc
+    # An old session that can't be renewed would otherwise come before the demo.
+    for cookie_name in (ID_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, USERNAME_COOKIE):
+        _delete_cookie(response, cookie_name)
+    response.set_cookie(
+        DEMO_COOKIE,
+        token,
+        max_age=demo_service.SESSION_SECONDS,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=_COOKIE_SAMESITE,
+    )

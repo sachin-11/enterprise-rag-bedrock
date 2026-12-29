@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { TryDemoButton } from "../components/TryDemoButton";
 import { useAuth } from "../context/AuthProvider";
 
 export default function LoginPage() {
@@ -97,6 +98,7 @@ export default function LoginPage() {
             Sign up
           </Link>
         </p>
+        <TryDemoButton className="mt-6 border-t border-gray-200 pt-6" />
       </div>
     </main>
   );

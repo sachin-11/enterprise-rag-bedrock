@@ -25,7 +25,7 @@ export default function PrivacyPage() {
         <h2 className={HEADING}>What is stored</h2>
         <p className={TEXT}>
           Your email address and workspace name, the documents uploaded to your workspace, your chats, any feedback you
-          give on answers, and a log of admin actions such as uploads and invites.
+          give on answers, and a log of admin actions such as uploads and invites. The demo needs no email address, but its chats are stored too.
         </p>
 
         <h2 className={HEADING}>Who can see it</h2>

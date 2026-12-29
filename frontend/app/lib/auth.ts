@@ -4,6 +4,8 @@ export interface AuthUser {
   email: string;
   tenant_id: string;
   is_admin: boolean;
+  /** A visitor of the public demo, who has no account. */
+  is_demo?: boolean;
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -164,6 +166,28 @@ export async function joinOrg(token: string, email: string, password: string): P
     body: JSON.stringify({ token, email, password }),
   });
   if (!response.ok) throw new Error(await parseErrorMessage(response, `Failed to join (${response.status}).`));
+}
+
+/** False also when it can't be found out: the page works without the demo. */
+export async function isDemoEnabled(): Promise<boolean> {
+  try {
+    const response = await request(`${API_BASE}/auth/demo`, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    return response.ok && ((await response.json()) as { enabled: boolean }).enabled;
+  } catch {
+    return false;
+  }
+}
+
+export async function startDemo(): Promise<AuthUser> {
+  const response = await request(`${API_BASE}/auth/demo`, {
+    method: "POST",
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(await parseErrorMessage(response, `The demo couldn't be started (${response.status}).`));
+  const user = await me();
+  // The API is on another site, and some browsers don't keep cookies from there.
+  if (!user) throw new Error("Your browser blocks the demo's cookie. Try Chrome or Edge on a computer.");
+  return user;
 }
 
 export async function logout(): Promise<void> {

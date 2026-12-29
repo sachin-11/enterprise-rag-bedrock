@@ -146,6 +146,14 @@ class Settings(BaseModel):
     # documents. Needs DATABASE_URL and S3_VERSIONS_BUCKET_NAME; empty turns it off.
     google_service_account_json: str = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
     drive_sync_interval_minutes: int = int(os.getenv("DRIVE_SYNC_INTERVAL_MINUTES", "15"))
+    # Lets anyone try the app on sample documents without an account (app/services/demo_service.py).
+    # Needs REDIS_URL, and the documents from scripts/seed_demo.py. Question limits are per 24 hours;
+    # 0 turns a limit off.
+    demo_enabled: bool = os.getenv("DEMO_ENABLED", "false").lower() == "true"
+    demo_questions_per_visitor: int = int(os.getenv("DEMO_QUESTIONS_PER_VISITOR", "10"))
+    demo_questions_per_ip: int = int(os.getenv("DEMO_QUESTIONS_PER_IP", "20"))
+    demo_questions_per_day: int = int(os.getenv("DEMO_QUESTIONS_PER_DAY", "100"))
+    demo_monthly_token_budget: int = int(os.getenv("DEMO_MONTHLY_TOKEN_BUDGET", "1000000"))
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

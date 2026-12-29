@@ -20,6 +20,7 @@ from app.db.session import get_session_factory
 from app.models.context import RequestContext
 from app.models.group import GroupRequest, GroupView
 from app.services import audit_service, auth_service
+from app.services.demo_service import VISITORS_ACCESS_ID
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ class GroupError(Exception):
 def access_ids(context: RequestContext) -> frozenset[str]:
     """What a shared_with list must contain one of for this member to have access."""
     own = frozenset({context.user_id})
+    if context.is_demo:
+        return own | {VISITORS_ACCESS_ID}
     if not settings.groups_enabled:
         return own
     query = (

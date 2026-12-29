@@ -72,26 +72,28 @@ export function AccountMenu({ user }: { user: AuthUser }) {
         className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg"
       >
         <div className="border-b border-gray-200 px-4 py-3">
-          <p className="font-medium [overflow-wrap:anywhere]">{user.email}</p>
+          <p className="font-medium [overflow-wrap:anywhere]">{user.is_demo ? "Demo visitor" : user.email}</p>
           <p className="mt-0.5 text-xs text-gray-600 [overflow-wrap:anywhere]">
-            {user.is_admin ? "Admin" : "Member"} of {user.tenant_id}
+            {user.is_demo ? "No account" : `${user.is_admin ? "Admin" : "Member"} of ${user.tenant_id}`}
           </p>
         </div>
         <div className="p-1.5">
-          <Link
-            href="/connect"
-            onClick={() => setIsOpen(false)}
-            className="block rounded-md px-2.5 py-2 font-medium text-gray-700 hover:bg-gray-100"
-          >
-            Connect AI tools
-          </Link>
+          {!user.is_demo && (
+            <Link
+              href="/connect"
+              onClick={() => setIsOpen(false)}
+              className="block rounded-md px-2.5 py-2 font-medium text-gray-700 hover:bg-gray-100"
+            >
+              Connect AI tools
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => void handleLogout()}
             disabled={isLoggingOut}
             className="w-full rounded-md px-2.5 py-2 text-left font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-60"
           >
-            {isLoggingOut ? "Logging out…" : "Log out"}
+            {isLoggingOut ? "Logging out…" : user.is_demo ? "Leave the demo" : "Log out"}
           </button>
           {error && (
             <p role="alert" className="px-2.5 pb-2 pt-1 text-xs text-red-700">

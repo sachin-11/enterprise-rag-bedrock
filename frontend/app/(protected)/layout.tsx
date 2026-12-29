@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
+import { DemoBanner } from "../components/DemoBanner";
 import { ErrorState } from "../components/ErrorState";
 import { useAuth } from "../context/AuthProvider";
 
@@ -39,5 +40,10 @@ export default function ProtectedLayout({ children }: { children: ReactNode }) {
     return null;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {user.is_demo && <DemoBanner />}
+      {children}
+    </>
+  );
 }

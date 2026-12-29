@@ -25,6 +25,7 @@ _SENSITIVE_AUTH_PATHS = {
     "/auth/forgot-password",
     "/auth/reset-password",
     "/auth/refresh",
+    "/auth/demo",
 }
 
 
@@ -57,7 +58,8 @@ def _error_response(status_code: int, detail: str, correlation_id: str, retry_af
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if not settings.rate_limit_enabled or request.url.path not in _SENSITIVE_AUTH_PATHS:
+        is_sensitive = request.method == "POST" and request.url.path in _SENSITIVE_AUTH_PATHS
+        if not settings.rate_limit_enabled or not is_sensitive:
             return await call_next(request)
 
         correlation_id = getattr(request.state, "correlation_id", None) or normalize_correlation_id(

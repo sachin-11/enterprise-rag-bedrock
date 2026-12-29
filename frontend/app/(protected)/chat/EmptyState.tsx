@@ -4,12 +4,29 @@ import type { DocumentsState } from "./useDocuments";
 
 interface EmptyStateProps {
   isAdmin: boolean;
+  isDemo: boolean;
   documents: DocumentsState;
   /** The only document being searched, if the user picked one. */
   chosenDocument?: DocumentSummary;
   onAsk: (question: string) => void;
   onUpload: () => void;
 }
+
+interface SuggestedQuestion {
+  text: string;
+  /** What the question shows about the app. */
+  note?: string;
+}
+
+/** Their answers depend on the documents from backend/scripts/seed_demo.py. */
+const DEMO_QUESTIONS: SuggestedQuestion[] = [
+  { text: "How many PTO days do I get, and can I carry them over?", note: "Answer with its source" },
+  { text: "What is the hotel limit on a business trip, and do I need a receipt?", note: "Needs two documents" },
+  { text: "VPN error NR-4012 aa raha hai, kya karu?", note: "Asked in Hinglish" },
+  { text: "What does error NR-4020 mean?", note: "Exact code" },
+  { text: "What is the salary band for a Senior Robotics Engineer?", note: "In a document you can't access" },
+  { text: "Does the company pay for gym memberships?", note: "Not in the documents" },
+];
 
 /**
  * Up to four questions about the newest documents. They name the document
@@ -40,10 +57,12 @@ function suggestQuestions(documents: DocumentSummary[], chosenDocument?: Documen
   ].slice(0, 4);
 }
 
-export function EmptyState({ isAdmin, documents, chosenDocument, onAsk, onUpload }: EmptyStateProps) {
+export function EmptyState({ isAdmin, isDemo, documents, chosenDocument, onAsk, onUpload }: EmptyStateProps) {
   const { data, error, retry } = documents;
   const hasNoDocuments = data !== null && data.length === 0;
-  const questions = data ? suggestQuestions(data, chosenDocument) : [];
+  let questions: SuggestedQuestion[] = [];
+  if (data && isDemo && !chosenDocument && !hasNoDocuments) questions = DEMO_QUESTIONS;
+  else if (data) questions = suggestQuestions(data, chosenDocument).map((text) => ({ text }));
 
   let text = "Every answer shows the sources it came from.";
   if (hasNoDocuments) {
@@ -92,7 +111,7 @@ export function EmptyState({ isAdmin, documents, chosenDocument, onAsk, onUpload
 
       {questions.length > 0 && (
         <ul aria-label="Suggested questions" className="mt-6 grid w-full gap-2 sm:grid-cols-2">
-          {questions.map((question) => (
+          {questions.map(({ text: question, note }) => (
             <li key={question}>
               <button
                 type="button"
@@ -100,6 +119,7 @@ export function EmptyState({ isAdmin, documents, chosenDocument, onAsk, onUpload
                 className="h-full w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-left text-sm text-gray-700 shadow-sm transition-colors [overflow-wrap:anywhere] hover:border-blue-300 hover:bg-blue-50"
               >
                 {question}
+                {note && <span className="mt-1 block text-xs text-gray-500">{note}</span>}
               </button>
             </li>
           ))}
