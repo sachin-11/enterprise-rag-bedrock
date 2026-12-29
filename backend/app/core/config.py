@@ -106,6 +106,9 @@ class Settings(BaseModel):
     online_eval_max_per_day: int = int(os.getenv("ONLINE_EVAL_MAX_PER_DAY", "200"))
     # Blank uses LLM_PROVIDER. Another provider also receives the retrieved document text.
     online_eval_judge_provider: str = os.getenv("ONLINE_EVAL_JUDGE_PROVIDER", "").lower()
+    # Blocking calls (AWS, rerank, query rewriting, database) this process can wait on
+    # at once; more wait in line. scripts/load_test.py shows the effect.
+    worker_threads: int = int(os.getenv("WORKER_THREADS", "120"))
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     redis_connect_timeout_seconds: float = float(os.getenv("REDIS_CONNECT_TIMEOUT_SECONDS", "1"))
     redis_socket_timeout_seconds: float = float(os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "1"))
