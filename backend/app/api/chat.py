@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -73,6 +74,11 @@ GAP_RELEVANCE_SCORE = 0.2
 # Bounds the answer's own generation time/cost — a RAG answer citing a
 # handful of excerpts has no legitimate reason to run past this.
 ANSWER_MAX_TOKENS = 1024
+# With a guardrail, an answer is checked and sent in pieces of at least this many
+# characters. The first is short so that text appears early; the rest are longer
+# because every check takes a few hundred milliseconds.
+FIRST_CHECKED_CHARS = 120
+NEXT_CHECKED_CHARS = 600
 EXCERPT_MAX_CHARS = 300
 TITLE_MAX_CHARS = 60
 # "Hi, can you please tell me what..." says nothing about the chat until "what".
@@ -222,9 +228,10 @@ async def _run_rag_pipeline(
 
     Streaming tradeoff: the answer is released a sentence or line at a time,
     each piece after redact_pii has seen it (see pii_service.split_releasable).
-    With a Bedrock Guardrail configured it is sent only once, whole, because the
-    OUTPUT check needs the full text to block a violation before the client
-    sees any of it. The INPUT guardrail runs before anything is generated.
+    With a Bedrock Guardrail configured, the guardrail also checks each piece
+    before it is sent. If a later piece is blocked, the "guardrail" text replaces
+    everything sent so far. The INPUT check runs next to the query rewrite to
+    save time; nothing is searched or answered until it has passed.
 
     history_summary: an LLM-maintained running summary of turns older than
     rewrite_query's recent-turns window (see query_service.summarize_history
@@ -268,13 +275,14 @@ async def _run_rag_pipeline(
         )
         yield "run_id", str(run.id)
 
-    input_check = await run_in_threadpool(check_content, query, "INPUT")
+    yield "status", "searching"
+    input_check, standalone_query = await asyncio.gather(
+        run_in_threadpool(check_content, query, "INPUT"),
+        run_in_threadpool(rewrite_query, query, chat_history, history_summary),
+    )
     if input_check.intervened:
         yield "guardrail", input_check.output_text
         return
-
-    yield "status", "searching"
-    standalone_query = await run_in_threadpool(rewrite_query, query, chat_history, history_summary)
 
     # Semantic cache lookup. Scoped to (tenant_id, user_id, is_admin) — never
     # shared across users in the same org, since retrieve_from_kb's own
@@ -414,7 +422,7 @@ async def _run_rag_pipeline(
 
     yield "status", "writing"
     llm = _get_answer_llm()
-    stream_early = not settings.bedrock_guardrail_id
+    is_screened = bool(settings.bedrock_guardrail_id)
     generated_chunks: list[str] = []
     released: list[str] = []  # already sent, after redaction
     pending = ""
@@ -438,11 +446,18 @@ async def _run_rag_pipeline(
                 continue
             generated_chunks.append(text)
             pending += text
-            if stream_early:
-                ready, rest = split_releasable(pending)
-                if ready.strip():
-                    pending = rest
-                    yield "token", release(ready)
+            ready, rest = split_releasable(pending)
+            if not ready.strip():
+                continue
+            if is_screened:
+                if len(ready) < (NEXT_CHECKED_CHARS if released else FIRST_CHECKED_CHARS):
+                    continue
+                output_check = await run_in_threadpool(check_content, ready, "OUTPUT")
+                if output_check.intervened:
+                    yield "guardrail", output_check.output_text
+                    return
+            pending = rest
+            yield "token", release(ready)
     except (openai.APIError, anthropic.APIError, ClientError, BotoCoreError) as exc:
         yield "error", f"Failed to generate answer: {exc}"
         return
@@ -452,13 +467,11 @@ async def _run_rag_pipeline(
         # A provider refusal or a token cap used up before any text was written.
         yield "error", "Failed to generate answer: the model returned no text."
         return
-    # A no-op when no guardrail is configured, which is the only case where part
-    # of the answer has been sent already.
-    output_check = await run_in_threadpool(check_content, generated_text, "OUTPUT")
-    if output_check.intervened:
-        yield "guardrail", output_check.output_text
-        return
-
+    if pending.strip():
+        output_check = await run_in_threadpool(check_content, pending, "OUTPUT")
+        if output_check.intervened:
+            yield "guardrail", output_check.output_text
+            return
     if pending:
         yield "token", release(pending)
     answer_text = "".join(released)
@@ -500,8 +513,10 @@ async def run_pipeline_once(
     """
     collected_text: list[str] = []
     async for kind, data in _run_rag_pipeline(query, chat_history, kb_id, context):
-        if kind in ("token", "guardrail"):
+        if kind == "token":
             collected_text.append(data)
+        elif kind == "guardrail":
+            collected_text = [data]
         elif kind == "error":
             return False, data
     return True, "".join(collected_text)
@@ -666,6 +681,8 @@ async def chat_query(
             elif kind == "guardrail":
                 blocked = True
                 collected_text = [data]
+                sources = []
+                yield _sse({"type": "blocked"})  # the text below replaces what was sent
                 yield _sse({"type": "token", "text": data})
             elif kind == "error":
                 had_error = True

@@ -94,14 +94,52 @@ def test_answer_is_sent_in_pieces(monkeypatch, writes):
     assert writes[-1] == ("assistant", "Revenue grew 12% [1]. Costs fell 3% [1].")
 
 
-def test_answer_is_sent_whole_when_a_guardrail_must_check_it_first(monkeypatch):
-    _stream(monkeypatch, "Revenue grew 12% [1]. ", "Costs fell 3% [1].")
+@pytest.fixture
+def guardrail(monkeypatch):
+    """Blocks any text containing BAD. Returns the checks in order."""
+    checks = []
+
+    def check(text, source):
+        checks.append((source, text))
+        is_bad = "BAD" in text
+        return SimpleNamespace(intervened=is_bad, output_text="Blocked." if is_bad else text)
+
     monkeypatch.setattr("app.api.chat.settings.bedrock_guardrail_id", "gr-1")
-    monkeypatch.setattr(
-        "app.api.chat.check_content",
-        lambda text, source: SimpleNamespace(intervened=source == "OUTPUT", output_text="Blocked."),
-    )
+    monkeypatch.setattr("app.api.chat.check_content", check)
+    return checks
+
+
+FIRST = "Revenue grew. " * 10  # long enough to be checked on its own
+
+
+def test_a_guardrail_checks_every_piece_before_it_is_sent(monkeypatch, guardrail, writes):
+    _stream(monkeypatch, FIRST, "Costs fell. ", "Profit rose [1].")
+    tokens = _tokens(_ask())
+    assert tokens == [FIRST, "Costs fell. Profit rose [1]."]
+    assert [text for source, text in guardrail if source == "OUTPUT"] == tokens
+    assert writes[-1] == ("assistant", "".join(tokens))
+
+
+def test_a_blocked_piece_replaces_the_whole_answer(monkeypatch, guardrail, writes):
+    _stream(monkeypatch, FIRST, "Something BAD.")
+    events = _ask()
+    assert "BAD" not in str(events)
+    kinds = [event["type"] for event in events]
+    assert kinds[-5:] == ["token", "blocked", "token", "conversation", "done"]
+    assert _tokens(events)[-1] == "Blocked."
+    assert writes[-1] == ("assistant", "Blocked.")
+
+
+def test_a_blocked_first_piece_stops_the_answer(monkeypatch, guardrail):
+    _stream(monkeypatch, "Something BAD. " + FIRST, then=AssertionError("must not read on"))
     assert _tokens(_ask()) == ["Blocked."]
+
+
+def test_a_blocked_question_searches_nothing(monkeypatch, guardrail):
+    monkeypatch.setattr("app.api.chat.retrieve_authorized_evidence", lambda *args: pytest.fail("must not search"))
+    events = _ask("BAD question")
+    assert _tokens(events) == ["Blocked."]
+    assert not any(event["type"] == "sources" for event in events)
 
 
 def test_failed_first_answer_leaves_no_chat_and_hides_the_cause(monkeypatch, writes):

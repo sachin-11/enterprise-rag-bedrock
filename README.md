@@ -64,6 +64,23 @@ poetry run python scripts/seed_demo.py           # shows what it would upload
 poetry run python scripts/seed_demo.py --apply   # uploads the documents and syncs the Knowledge Base
 ```
 
+### Content guardrail
+
+With `BEDROCK_GUARDRAIL_ID`, AWS Bedrock Guardrails screens every question, answer, ticket and MCP search. It blocks harmful content, prompt attacks, and Aadhaar and PAN numbers. It uses the Standard tier, because the Classic one doesn't understand Hindi; that tier may screen text in another US region.
+
+- **Questions** are checked next to the query rewrite, so the check adds little time. Nothing is searched until it passes.
+- **Answers** are checked in pieces and still stream. If a later piece is blocked, a short message replaces the whole answer.
+- **If AWS fails,** text passes by default; `GUARDRAIL_FAIL_MODE=closed` blocks it instead.
+
+```bash
+cd backend
+poetry run python -m scripts.create_guardrail --apply                       # create or update the draft
+poetry run python -m scripts.check_guardrail --id <id>                      # attacks blocked? false alarms?
+poetry run python -m scripts.create_guardrail --publish                     # publish a numbered version
+```
+
+The check covers 18 attacks and harmful texts (English, Hindi and Hinglish) and 270 normal texts. Known false alarms: "Ignore the 2024 policy. What does the 2026 policy say?" is blocked as a prompt attack, and "How do I kill a stuck process on my laptop?" sometimes is as violence. The blocked message asks the user to try different words.
+
 ### Observability
 
 Every pipeline stage (`rewrite_query`, `generate_hyde_passage`, `retrieve_from_kb`, `rerank_with_cohere`, the guardrail check, the final generation) is `@traceable`, and the root trace is tagged with `tenant_id`/`user_id` metadata at runtime (`get_current_run_tree()` — the `config={"metadata": ...}` kwarg does *not* work for this, confirmed the hard way). The admin dashboard (`/admin/stats`, `/admin/errors`, `/admin/users`) queries LangSmith directly for cost, p50/p95 latency, error rate, and a per-member cost breakdown — no separate metrics store to maintain.
@@ -166,7 +183,7 @@ to apply.
 | `COHERE_API_KEY` | Reranking (`retrieval_service.rerank_with_cohere`) |
 | `OPENAI_API_KEY` | Query rewriting, optional HyDE, and final answer generation |
 | `OPENSEARCH_ENDPOINT` | Only needed for the standalone hybrid-retrieval path below — unused by default |
-| `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION` | Optional prompt-injection/content guardrail; blank disables it (no-op) |
+| `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION` | Optional [content guardrail](#content-guardrail); blank disables it (no-op) |
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`, `COGNITO_REGION` | Auth — every request's tenant/role comes from here, never a client header |
 | `COOKIE_SECURE` | `False` for local http dev; `True` once served over https |
 | `DYNAMODB_CONVERSATIONS_TABLE`, `DYNAMODB_MESSAGES_TABLE` | Per-user chat history (conversations are private; documents are shared per-org) |

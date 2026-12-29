@@ -24,6 +24,14 @@ def test_denied_folder_is_blocked_for_files_and_listing():
     assert listing["Condition"] == {"StringLike": {"s3:prefix": ["interviews/*"]}}
 
 
+def test_guardrail_permission_is_added_with_its_id(monkeypatch):
+    monkeypatch.setattr("scripts.create_app_iam_user.settings.bedrock_guardrail_id", "")
+    assert "Guardrail" not in _statements()
+    monkeypatch.setattr("scripts.create_app_iam_user.settings.bedrock_guardrail_id", "gr1")
+    assert _statements()["Guardrail"]["Resource"][0].endswith(":guardrail/gr1")
+    test_policy_names_every_action_and_never_grants_all_resources()
+
+
 def test_earlier_versions_get_their_own_bucket_permissions(monkeypatch):
     monkeypatch.setattr("scripts.create_app_iam_user.settings.s3_versions_bucket_name", "")
     assert "DocumentVersions" not in _statements()

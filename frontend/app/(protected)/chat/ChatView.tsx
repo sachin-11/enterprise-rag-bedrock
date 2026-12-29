@@ -15,7 +15,7 @@ import type { Message, Source } from "./types";
 import { useDocuments } from "./useDocuments";
 
 interface StreamEvent {
-  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "ticket" | "token" | "error" | "done";
+  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "ticket" | "token" | "blocked" | "error" | "done";
   conversation_id?: string;
   run_id?: string;
   stage?: string;
@@ -276,6 +276,10 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           } else if (event.type === "token" && event.text) {
             text += event.text;
             setStreamingMessage({ content: text, sources });
+          } else if (event.type === "blocked") {
+            // The text that follows replaces everything shown so far.
+            text = "";
+            sources = undefined;
           } else if (event.type === "error" && event.detail) {
             notice = event.detail;
           } else if (event.type === "done") {

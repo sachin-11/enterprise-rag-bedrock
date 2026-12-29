@@ -244,3 +244,30 @@ test("deleting the open chat starts a new one", async ({ page }) => {
   await expect(chat(page).getByText("Answer to Fresh question")).toBeVisible();
   expect(api.asked[0].conversation_id).toBeNull();
 });
+
+test("a blocked answer replaces the text shown before it", async ({ page }) => {
+  await page.route("http://api.test/chat/query", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const source = { chunk_id: "c1", doc_name: "policy.pdf", excerpt: "x", document_id: "d1" };
+    const events = [
+      { type: "sources", sources: [source] },
+      { type: "token", text: "First part. " },
+      { type: "blocked" },
+      { type: "token", text: "I can't help with that request." },
+      { type: "conversation", conversation_id: "blocked-chat" },
+      { type: "done" },
+    ];
+    return route.fulfill({
+      headers: {
+        "Access-Control-Allow-Origin": "http://localhost:3210",
+        "Access-Control-Allow-Credentials": "true",
+        "Content-Type": "text/event-stream",
+      },
+      body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: /^What is "policy.pdf" about/ }).click();
+  await expect(page.getByText("I can't help with that request.")).toBeVisible();
+  await expect(page.getByText("First part.")).toHaveCount(0);
+});
