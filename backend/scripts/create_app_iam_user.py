@@ -7,8 +7,8 @@ Reads resource names from .env and grants only the calls the app makes on them.
 something else: an organization's name is its folder name, so signing up with
 that name would otherwise open the folder. Repeat it for each folder.
 
-Not included, because the default setup does not use them: Bedrock models,
-Guardrails and reranking, and OpenSearch. Add them here before turning one on.
+The guardrail is included when BEDROCK_GUARDRAIL_ID is set. Not included, because
+the default setup does not use them: Bedrock models and reranking, and OpenSearch. Add them here before turning one on.
 
 Run it with admin credentials. It does not create an access key.
 """
@@ -97,6 +97,14 @@ def build_policy(account_id: str, deny_prefixes: list[str]) -> dict:
             allow("DocumentVersions", ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], f"{versions}/*/*/*"),
             allow("ListOneDocumentsVersions", ["s3:ListBucket"], versions, {"StringLike": {"s3:prefix": "?*/?*/*"}}),
         ]
+    if settings.bedrock_guardrail_id:
+        # The profile may screen the text in any of these regions.
+        profiles = [
+            f"arn:aws:bedrock:{name}:{account_id}:guardrail-profile/us.guardrail.v1:0"
+            for name in ("us-east-1", "us-east-2", "us-west-2")
+        ]
+        guardrail = f"arn:aws:bedrock:{region}:{account_id}:guardrail/{settings.bedrock_guardrail_id}"
+        statements.append(allow("Guardrail", ["bedrock:ApplyGuardrail"], [guardrail, *profiles]))
     if deny_prefixes:
         statements += [
             {
