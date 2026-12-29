@@ -249,7 +249,9 @@ async def upload_document(
 
     s3_client = get_s3_client()
     try:
-        s3_client.put_object(
+        # Off the event loop, or saving one file would hold up every other request.
+        await run_in_threadpool(
+            s3_client.put_object,
             Bucket=settings.s3_bucket_name,
             Key=s3_key,
             Body=contents,
@@ -270,7 +272,8 @@ async def upload_document(
         # CloudWatch ingestion logs after hitting exactly this), failing
         # ingestion for the WHOLE document, not just that attribute — so an
         # absent key is the only valid way to represent "shared with no one".
-        s3_client.put_object(
+        await run_in_threadpool(
+            s3_client.put_object,
             Bucket=settings.s3_bucket_name,
             Key=f"{s3_key}.metadata.json",
             Body=json.dumps(
