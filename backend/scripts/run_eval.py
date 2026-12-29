@@ -135,6 +135,8 @@ async def run_cases(suites: set[str], args: argparse.Namespace) -> tuple[list[di
     from app.core.llm import get_chat_llm
     from app.evaluation.runner import evaluate_qa_case, run_pipeline, score_security
 
+    # A score must belong to one model, so an outage has to show up as an error.
+    settings.llm_fallback_provider = ""
     if not settings.bedrock_kb_id:
         raise SystemExit("BEDROCK_KB_ID is not configured; only --suite router works without it.")
     gate = asyncio.Semaphore(args.concurrency)

@@ -1,6 +1,6 @@
 "use client";
 
-import { getOrgStats, type OrgStats } from "../../lib/admin";
+import { getBudget, getOrgStats, type Budget, type OrgStats } from "../../lib/admin";
 import { Copilot } from "./Copilot";
 import { Empty, formatCost, formatPercent, formatSeconds, Loaded, Section, StatCards, useResource } from "./ui";
 
@@ -9,14 +9,45 @@ const loadStats = () => getOrgStats(DAYS);
 
 export function OverviewTab() {
   const stats = useResource(loadStats);
+  const budget = useResource(getBudget);
 
   return (
     <>
       <Section title="Usage" description={`The last ${DAYS} days.`}>
         <Loaded resource={stats}>{(data) => <Usage stats={data} />}</Loaded>
       </Section>
+      {/* Most organizations have no budget, so nothing is shown until one is known. */}
+      {budget.data && budget.data.limit > 0 && <BudgetSection budget={budget.data} />}
       <Copilot />
     </>
+  );
+}
+
+function BudgetSection({ budget: { limit, used, resets_on } }: { budget: Budget }) {
+  // Noon avoids showing the previous day in time zones behind UTC.
+  const resetDate = new Date(`${resets_on}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  const share = used === null ? 0 : Math.min(used / limit, 1);
+  return (
+    <Section
+      title="AI budget this month"
+      description={`Questions stop when it is used up. It resets on ${resetDate}.`}
+    >
+      {used === null ? (
+        <Empty>Usage can&apos;t be read right now. Questions still work.</Empty>
+      ) : (
+        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+          <p className={`text-sm font-medium ${share >= 0.8 ? "text-red-700" : "text-gray-900"}`}>
+            {used.toLocaleString()} of {limit.toLocaleString()} tokens used ({formatPercent(used / limit)})
+          </p>
+          <div aria-hidden="true" className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100">
+            <div
+              className={`h-full rounded-full ${share >= 0.8 ? "bg-red-600" : "bg-blue-500"}`}
+              style={{ width: `${share * 100}%` }}
+            />
+          </div>
+        </div>
+      )}
+    </Section>
   );
 }
 

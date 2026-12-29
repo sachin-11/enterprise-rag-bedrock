@@ -64,7 +64,7 @@ def _get_cohere_client() -> cohere.Client:
 
 
 @lru_cache
-def _get_embeddings_client():
+def _get_embeddings_client(fail_fast: bool = False):
     if settings.embedding_provider == "bedrock":
         from langchain_aws import BedrockEmbeddings
 
@@ -77,11 +77,13 @@ def _get_embeddings_client():
             model_id=settings.bedrock_embedding_model_id,
             model_kwargs={"dimensions": EMBEDDING_DIMENSION, "normalize": True},
         )
-    return OpenAIEmbeddings(api_key=settings.openai_api_key, model=EMBEDDING_MODEL_ID)
+    limits = {"timeout": 3, "max_retries": 0} if fail_fast else {}
+    return OpenAIEmbeddings(api_key=settings.openai_api_key, model=EMBEDDING_MODEL_ID, **limits)
 
 
 def embed_text(text: str) -> list[float]:
-    return _get_embeddings_client().embed_query(text)
+    """For the answer cache, which is optional: gives up fast rather than keep the user waiting."""
+    return _get_embeddings_client(fail_fast=True).embed_query(text)
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:

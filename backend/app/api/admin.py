@@ -6,10 +6,11 @@ from langsmith.utils import LangSmithError
 
 from app.api.chat import run_pipeline_once
 from app.core.config import settings
-from app.core.dependencies import require_admin_context
+from app.core.dependencies import require_admin_context, require_admin_llm_context
 from app.models.context import RequestContext
 from app.models.admin import (
     AuditLogResponse,
+    BudgetResponse,
     ErrorsResponse,
     EvalResponse,
     FeedbackTrendResponse,
@@ -27,6 +28,7 @@ from app.services import (
     admin_service,
     audit_service,
     auth_service,
+    budget_service,
     copilot_service,
     email_service,
     eval_service,
@@ -44,6 +46,12 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 @router.get("/stats", response_model=OrgStatsResponse)
 async def get_stats(days: int = 7, current_user: RequestContext = Depends(require_admin_context)) -> OrgStatsResponse:
     return await run_in_threadpool(admin_service.get_org_stats, current_user.tenant_id, days)
+
+
+@router.get("/budget", response_model=BudgetResponse)
+async def get_budget(current_user: RequestContext = Depends(require_admin_context)) -> BudgetResponse:
+    budget = await run_in_threadpool(budget_service.get_status, current_user.tenant_id)
+    return BudgetResponse(limit=budget.limit, used=budget.used, resets_on=budget.resets_on)
 
 
 @router.get("/feedback-trend", response_model=FeedbackTrendResponse)
@@ -273,7 +281,7 @@ async def get_audit_log(
 
 
 @router.post("/errors/{run_id}/retry", response_model=RetryResponse)
-async def retry(run_id: str, current_user: RequestContext = Depends(require_admin_context)) -> RetryResponse:
+async def retry(run_id: str, current_user: RequestContext = Depends(require_admin_llm_context)) -> RetryResponse:
     """Re-runs a previously-failed query as a smoke test only — nothing is
     written to DynamoDB or any user's conversation. See admin_service's
     get_retry_inputs docstring for why this shape was chosen over replaying
@@ -301,7 +309,7 @@ async def retry(run_id: str, current_user: RequestContext = Depends(require_admi
 
 @router.post("/copilot", response_model=CopilotResponse)
 async def copilot(
-    request: CopilotRequest, current_user: RequestContext = Depends(require_admin_context)
+    request: CopilotRequest, current_user: RequestContext = Depends(require_admin_llm_context)
 ) -> CopilotResponse:
     """Tool-calling agent for diagnostic questions about this org. Stateless
     — the caller resends the full conversation history each turn (see

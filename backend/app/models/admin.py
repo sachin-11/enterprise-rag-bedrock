@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -188,3 +188,9 @@ class EvalResponse(BaseModel):
     history: list[EvalRunSummary]
     latest_rows: list[EvalQuestionRow]
     reports: list[EvalReportSummary]
+
+
+class BudgetResponse(BaseModel):
+    limit: int  # LLM tokens per month; 0 means no budget is set
+    used: int | None  # null when it could not be read
+    resets_on: date

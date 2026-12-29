@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
 from app.core.config import settings
-from app.core.dependencies import get_request_context
+from app.core.dependencies import get_llm_context, get_request_context
 from app.core.llm import get_chat_llm, message_text
 from app.models.context import RequestContext
 from app.models.orchestration import OrchestratorInput, RouteType
@@ -266,7 +266,14 @@ async def _run_rag_pipeline(
     cacheable = use_cache and context.is_admin and document_key is None
     # The embedding is only the cache key, so don't pay for it (or fail on it)
     # when the cache isn't used.
-    query_embedding = await run_in_threadpool(embed_text, standalone_query) if cacheable else []
+    query_embedding: list[float] = []
+    if cacheable:
+        try:
+            query_embedding = await run_in_threadpool(embed_text, standalone_query)
+        except Exception:  # each embedding provider raises its own types
+            # Only the cache needs it, so an outage there must not cost the answer.
+            logger.warning("Answer cache skipped: the question couldn't be embedded", exc_info=True)
+            cacheable = False
     cached = (
         cache_service.lookup(context.tenant_id, context.user_id, context.is_admin, query_embedding)
         if cacheable
@@ -467,7 +474,7 @@ def _sse(payload: dict) -> str:
 async def chat_query(
     payload: ChatQueryRequest,
     request: Request,
-    context: RequestContext = Depends(get_request_context),
+    context: RequestContext = Depends(get_llm_context),
 ) -> StreamingResponse:
     tenant_id = context.tenant_id
     plan = plan_request(

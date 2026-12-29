@@ -40,6 +40,15 @@ def get_bedrock_runtime_client():
 
 
 @lru_cache
+def get_bedrock_failover_client():
+    # For chat when another LLM provider takes over on failure (see core/llm.py).
+    return get_boto3_session().client(
+        "bedrock-runtime",
+        config=Config(connect_timeout=5, read_timeout=20, retries={"total_max_attempts": 1}),
+    )
+
+
+@lru_cache
 def get_bedrock_rerank_client():
     # Separate from get_bedrock_agent_runtime_client: the Rerank API is only
     # available in some regions, which may not be the app's AWS_REGION.
