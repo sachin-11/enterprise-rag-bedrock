@@ -2,6 +2,8 @@ export interface Source {
   chunk_id: string;
   doc_name: string;
   excerpt: string;
+  /** Missing in answers saved before documents could be opened. */
+  document_id?: string | null;
 }
 
 export type ChatRole = "user" | "assistant";

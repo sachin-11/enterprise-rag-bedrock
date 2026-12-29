@@ -4,9 +4,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import MarkdownContent from "../../components/MarkdownContent";
 import { apiFetch } from "../../lib/auth";
+import { useToast } from "../../components/Toasts";
 import { useAuth } from "../../context/AuthProvider";
 import { submitFeedback } from "../../lib/chat";
-import { ALLOWED_EXTENSIONS, fileProblem, indexDocument, uploadFile } from "../../lib/documents";
+import { ALLOWED_EXTENSIONS, fileProblem, indexDocument, openDocument, uploadFile } from "../../lib/documents";
 import { useChatShell } from "./ChatShell";
 import { EmptyState } from "./EmptyState";
 import { TicketCard } from "./TicketCard";
@@ -618,6 +619,7 @@ function ChatBubble({
   onAskAbout?: (documentId: string) => void;
   isAdmin?: boolean;
 }) {
+  const showToast = useToast();
   if (message.upload) {
     return (
       <UploadCard
@@ -629,6 +631,14 @@ function ChatBubble({
   }
 
   const isUser = message.role === "user";
+  const openAction = (source: Source | undefined) => {
+    const documentId = source?.document_id;
+    if (!documentId) return undefined;
+    return {
+      label: `Open ${source.doc_name}`,
+      onClick: () => void openDocument(documentId, source.excerpt).catch((error: Error) => showToast(error.message, "error")),
+    };
+  };
   // No feedback on error bubbles (nothing real to rate) or before the
   // stream has finished (message.runId is only set on the final, promoted
   // message — see handleSend — never on the in-progress streaming bubble).
@@ -649,7 +659,7 @@ function ChatBubble({
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (
-          message.content && <MarkdownContent content={message.content} />
+          message.content && <MarkdownContent content={message.content} citationAction={(number) => openAction(message.sources?.[number - 1])} />
         )}
 
         {message.ticketId && <TicketCard ticketId={message.ticketId} />}
@@ -686,12 +696,24 @@ function ChatBubble({
               Sources ({message.sources.length})
             </summary>
             <ul className="mt-2 space-y-2">
-              {message.sources.map((source, index) => (
-                <li key={`${source.chunk_id}-${index}`} className="rounded-md border border-gray-200 bg-gray-50 p-2">
-                  <p className="font-medium text-gray-700">{source.doc_name}</p>
-                  <p className="mt-1 text-gray-500">{source.excerpt}</p>
-                </li>
-              ))}
+              {message.sources.map((source, index) => {
+                const open = openAction(source);
+                return (
+                  <li key={`${source.chunk_id}-${index}`} className="rounded-md border border-gray-200 bg-gray-50 p-2">
+                    <p className="font-medium text-gray-700 [overflow-wrap:anywhere]">
+                      [{index + 1}]{" "}
+                      {open ? (
+                        <button type="button" onClick={open.onClick} title={open.label} className="text-left text-blue-700 hover:underline">
+                          {source.doc_name}
+                        </button>
+                      ) : (
+                        source.doc_name
+                      )}
+                    </p>
+                    <p className="mt-1 text-gray-500">{source.excerpt}</p>
+                  </li>
+                );
+              })}
             </ul>
           </details>
         )}

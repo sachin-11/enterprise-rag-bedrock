@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DocumentMetadata(BaseModel):
@@ -12,6 +12,17 @@ class DocumentMetadata(BaseModel):
     content_hash: str
     upload_timestamp: datetime
     status: Literal["uploaded", "ingesting", "ingested", "ingestion_failed"]
+
+
+class DocumentLinkRequest(BaseModel):
+    # The cited text, used to find its page.
+    excerpt: str = Field(default="", max_length=1000)
+
+
+class DocumentLinkResponse(BaseModel):
+    url: str
+    page: int | None  # None if the file has no pages or the text wasn't found
+    is_download: bool  # the browser saves this file instead of showing it
 
 
 class DocumentUploadResponse(BaseModel):
