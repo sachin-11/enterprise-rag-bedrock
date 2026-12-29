@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useToast } from "../../components/Toasts";
@@ -12,7 +12,7 @@ import {
   TITLE_MAX_LENGTH,
   type ConversationSummary,
 } from "../../lib/conversations";
-import { useChatShell } from "./ChatShell";
+import { onChatLinkClick, useChatShell } from "./ChatShell";
 import { groupByDate } from "./groupByDate";
 
 interface ConversationSidebarProps {
@@ -23,9 +23,8 @@ interface ConversationSidebarProps {
 
 export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const showToast = useToast();
-  const { savedCount, startNewChat } = useChatShell();
+  const { savedCount, openChat } = useChatShell();
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -89,9 +88,9 @@ export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProp
       showToast("Chat deleted.");
       setConversations((prev) => prev && prev.filter((c) => c.conversation_id !== conversationId));
       void load();
-      if (pathname === `/chat/${conversationId}`) router.push("/chat");
+      if (pathname === `/chat/${conversationId}`) openChat(null);
     },
-    [pathname, router, load, showToast],
+    [pathname, openChat, load, showToast],
   );
 
   return (
@@ -109,7 +108,7 @@ export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProp
         <Link
           ref={newChatRef}
           href="/chat"
-          onClick={startNewChat}
+          onClick={(event) => onChatLinkClick(event, () => openChat(null))}
           className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm font-medium text-slate-900 shadow-sm transition-colors hover:bg-slate-100"
         >
           <Icon path="M12 4.5v15m7.5-7.5h-15" className="h-4 w-4" />
@@ -167,7 +166,7 @@ export function ConversationSidebar({ isOpen, onClose }: ConversationSidebarProp
                     conversation={conversation}
                     isActive={pathname === `/chat/${conversation.conversation_id}`}
                     isRenaming={renamingId === conversation.conversation_id}
-                    onOpen={onClose}
+                    onOpen={() => openChat(conversation.conversation_id)}
                     onStartRename={() => setRenamingId(conversation.conversation_id)}
                     onRename={(title) => void handleRename(conversation, title)}
                     onDelete={() => setDeleting(conversation)}
@@ -225,7 +224,7 @@ function ChatRow({ conversation, isActive, isRenaming, onOpen, onStartRename, on
         href={`/chat/${conversation.conversation_id}`}
         title={conversation.title}
         aria-current={isActive ? "page" : undefined}
-        onClick={onOpen}
+        onClick={(event) => onChatLinkClick(event, onOpen)}
         className="min-w-0 flex-1 truncate rounded-md py-2 pl-2.5 pr-1"
       >
         {conversation.title}

@@ -1,9 +1,4 @@
-"use client";
-
-import { useChatShell } from "./ChatShell";
-import { ChatView } from "./ChatView";
-
+/** ChatShell shows the chat for this address; see the comment there. */
 export default function NewChatPage() {
-  const { newChatKey } = useChatShell();
-  return <ChatView key={newChatKey} />;
+  return null;
 }

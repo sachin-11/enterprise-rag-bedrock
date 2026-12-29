@@ -101,7 +101,7 @@ interface ChatViewProps {
 export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
   const router = useRouter();
   const { user } = useAuth();
-  const { notifySaved } = useChatShell();
+  const { nameOpenChat, notifySaved } = useChatShell();
   const pathname = usePathname();
   // Set by "Ask about this document": questions then search only that document.
   const chosenDocumentId = useSearchParams().get("document");
@@ -256,10 +256,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           controller.signal,
         )) {
           if (event.type === "conversation" && event.conversation_id) {
-            // Captured now but the actual navigation is deferred to after the
-            // stream finishes (see below) — redirecting mid-stream would
-            // unmount this component (different route = different page.tsx)
-            // and silently drop whatever hasn't streamed in yet.
+            // Used once the stream has finished; see below.
             newConversationId = event.conversation_id;
           } else if (event.type === "run_id" && event.run_id) {
             runId = event.run_id;
@@ -318,18 +315,13 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       // First message of a new chat — the backend just created the
       // conversation. Move the URL to /chat/{id} so a refresh (or sharing the
       // link) lands back on this same conversation instead of a blank "new
-      // chat" page. The target route independently re-fetches the
-      // conversation's history on mount, so nothing here needs to hand off
-      // the in-memory `messages` we already have. Skipped if the user has
-      // already gone to another page.
+      // chat" page. Skipped if the user has already opened another chat or page.
       if (isDone && newConversationId && !activeConversationId.current && isMounted.current) {
         activeConversationId.current = newConversationId;
-        router.replace(
-          `/chat/${newConversationId}${searchedDocumentId ? `?document=${searchedDocumentId}` : ""}`,
-        );
+        nameOpenChat(newConversationId, searchedDocumentId ? `?document=${searchedDocumentId}` : "");
       }
     },
-    [router, notifySaved, searchedDocumentId],
+    [nameOpenChat, notifySaved, searchedDocumentId],
   );
 
   const handleSend = useCallback(() => {

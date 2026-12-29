@@ -62,6 +62,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run lint
+      - run: npm run test:e2e # builds the app; uses the Chrome installed on the runner
 
   deploy:
     needs: [backend, frontend]
