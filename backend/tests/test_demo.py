@@ -262,7 +262,7 @@ def test_only_starting_the_demo_counts_as_a_login_attempt(monkeypatch):
     assert rejected.headers["access-control-allow-origin"] == "http://localhost:3000"
 
 
-@pytest.mark.parametrize("document", seed_demo.DOCUMENTS, ids=lambda document: document.source)
+@pytest.mark.parametrize("document", [d for d in seed_demo.DOCUMENTS if d.source.endswith(".md")], ids=lambda document: document.source)
 def test_sample_pdfs_keep_every_word(document):
     text = (CORPUS_DIR / document.source).read_text(encoding="utf-8")
     with fitz.open(stream=seed_demo.to_pdf(text), filetype="pdf") as pdf:

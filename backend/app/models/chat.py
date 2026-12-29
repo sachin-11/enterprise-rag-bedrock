@@ -33,6 +33,8 @@ class SourceCitation(BaseModel):
     excerpt: str
     # Lets the user open the document. None in answers saved before this field existed.
     document_id: Optional[str] = None
+    # How a number was calculated from a spreadsheet. The excerpt then says what it was calculated from.
+    sql: Optional[str] = None
 
 
 class FeedbackRequest(BaseModel):

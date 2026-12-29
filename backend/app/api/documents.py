@@ -53,12 +53,13 @@ from app.services.document_store import (
 )
 from app.services.document_store import list_tenant_files as _list_tenant_files
 from app.services.ingestion_service import DocumentNotFoundError, ingest_document
+from app.services.table_service import TABLE_EXTENSIONS, TableError, is_table_file, read_workbook
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", *TABLE_EXTENSIONS}
 _READ_CHUNK_SIZE = 1024 * 1024
 
 # A file Bedrock doesn't list yet is waiting for its first indexing job. After
@@ -232,6 +233,11 @@ async def _read_document(file: UploadFile) -> bytes:
     contents = await _read_with_limit(file, MAX_FILE_SIZE_BYTES)
     if not contents:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
+    if is_table_file(file.filename):
+        try:
+            await run_in_threadpool(read_workbook, file.filename, contents)
+        except TableError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     return contents
 
 
@@ -329,7 +335,9 @@ async def list_documents_endpoint(current_user: RequestContext = Depends(get_req
                 document_id=document_id,
                 filename=filename,
                 upload_timestamp=obj["LastModified"],
-                status="uploaded"
+                status="ready"  # read directly from the file, so it needs no indexing
+                if is_table_file(filename)
+                else "uploaded"
                 if statuses is None
                 else _document_status(statuses.get(f"s3://{settings.s3_bucket_name}/{obj['Key']}"), obj["LastModified"]),
                 version=document_version(obj["Key"]),

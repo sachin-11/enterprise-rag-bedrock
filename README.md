@@ -64,6 +64,21 @@ poetry run python scripts/seed_demo.py           # shows what it would upload
 poetry run python scripts/seed_demo.py --apply   # uploads the documents and syncs the Knowledge Base
 ```
 
+### Spreadsheet questions
+
+RAG can't add up a column, because the model sees only a few passages. So CSV and Excel files are read as SQLite tables: the fast model writes one `SELECT`, SQLite calculates over every row, and the result becomes evidence for the answer, next to passages from documents. The answer's source shows the SQL under "How this was calculated".
+
+- **Access:** the model sees only the columns and three sample rows of spreadsheets this user may read, with the same access check as documents. The query runs in a temporary in-memory database that holds nothing else.
+- **Untrusted SQL:** SQLite itself refuses everything but reading (no writes, files, settings or extensions). A query stops after 3 seconds and returns at most 50 rows. A failed query goes back to the model, up to three attempts in total.
+- **Next to the document search:** both run at the same time. If the spreadsheet step fails, the documents still answer. Organizations without spreadsheets make no extra model call.
+- **Reading:** titles above the header are skipped, "Total" rows are left out so nothing counts twice, and `₹1,20,000`, `(500)` and `12%` become numbers. Dates that fit both orders are read day first. The source says when rows were left out or dates were ambiguous.
+- **Limits:** 100,000 rows, 100 columns and 10 sheets per file, and the 10 newest files per question. Each sheet needs one table with a header row. Excel formulas count with the value Excel last saved. Google Drive sync and MCP don't cover spreadsheets yet.
+
+```bash
+cd backend
+poetry run python -m scripts.check_tables   # 29 questions on the files in eval/tables; paid model calls
+```
+
 ### Content guardrail
 
 With `BEDROCK_GUARDRAIL_ID`, AWS Bedrock Guardrails screens every question, answer, ticket and MCP search. It blocks harmful content, prompt attacks, and Aadhaar and PAN numbers. It uses the Standard tier, because the Classic one doesn't understand Hindi; that tier may screen text in another US region.
@@ -339,7 +354,7 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /documents/upload` | Upload a PDF/DOCX to S3 (admin only) |
+| `POST /documents/upload` | Upload a PDF, DOCX, XLSX or CSV to S3 (admin only) |
 | `GET /documents` | List documents visible to the caller (all, for an admin; shared-with-me, for a member), with their indexing status |
 | `DELETE /documents/{id}` | Delete a document and its earlier versions (admin only) |
 | `GET/POST /documents/{id}/versions` | List earlier versions, or upload a new one (admin only) |

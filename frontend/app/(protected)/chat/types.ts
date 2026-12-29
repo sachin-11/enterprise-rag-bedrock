@@ -4,6 +4,8 @@ export interface Source {
   excerpt: string;
   /** Missing in answers saved before documents could be opened. */
   document_id?: string | null;
+  /** The query behind a number that was calculated from a spreadsheet. */
+  sql?: string | null;
 }
 
 export type ChatRole = "user" | "assistant";

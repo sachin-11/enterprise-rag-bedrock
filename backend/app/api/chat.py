@@ -45,6 +45,8 @@ from app.services.query_service import MAX_HISTORY_TURNS, generate_hyde_passage,
 from app.services.retrieval_service import embed_text, rerank_candidates
 from app.services.retrieval.authorizer import filter_authorized_results, source_document_id
 from app.services.retrieval.gateway import retrieve_authorized_evidence
+from app.services.table_question_service import query_spreadsheets
+from app.services.table_service import is_table_file
 from app.services.ticket_service import draft_ticket
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -204,7 +206,8 @@ async def _run_rag_pipeline(
                                                 downvote as false positives.
       - ("status", str)                      — "searching", "ranking",
                                                 "searching_more" (only with
-                                                agentic search), then
+                                                agentic search), "calculating"
+                                                (only for spreadsheets), then
                                                 "writing", as each stage
                                                 starts, so the client can show
                                                 progress
@@ -325,25 +328,40 @@ async def _run_rag_pipeline(
     # The gateway scopes the Bedrock query using trusted RequestContext,
     # filters returned metadata, and rechecks the current S3 sidecar. The
     # last check catches revoked shares before the next KB ingestion sync.
-    try:
-        retrieved = await run_in_threadpool(
-            retrieve_authorized_evidence, retrieval_query_text, kb_id, context, RETRIEVE_TOP_K, document_key
-        )
-    except BedrockKBError as exc:
-        yield "error", f"Failed to retrieve context: {exc}"
-        return
+    is_table_picked = document_key is not None and is_table_file(document_key)
+    # Next to the document search, so questions about documents don't wait for it.
+    table_task = (
+        asyncio.create_task(query_spreadsheets(standalone_query, context, document_key))
+        if document_key is None or is_table_picked
+        else None
+    )
+    retrieved: list[KBRetrievalResult] = []
+    if not is_table_picked:
+        try:
+            retrieved = await run_in_threadpool(
+                retrieve_authorized_evidence, retrieval_query_text, kb_id, context, RETRIEVE_TOP_K, document_key
+            )
+        except BedrockKBError as exc:
+            if table_task:
+                table_task.cancel()
+            yield "error", f"Failed to retrieve context: {exc}"
+            return
+        # The Knowledge Base also indexes spreadsheets, but a few of their rows
+        # look like an answer to "how much in total?" and aren't.
+        retrieved = [chunk for chunk in retrieved if not is_table_file(chunk.doc_name)]
 
     yield "status", "ranking"
     reranked, rerank_skipped = await run_in_threadpool(_rank, standalone_query, retrieved, context, document_key)
     if run is not None:
         run.extra.setdefault("metadata", {}).update({"rerank_skipped": rerank_skipped})
 
-    if settings.agentic_search_enabled:
+    if settings.agentic_search_enabled and not is_table_picked:
         extra_retrieved: list[KBRetrievalResult] = []
 
         def search_again(query: str) -> list[KBRetrievalResult]:
             # Same access checks as the first search; the model supplies only the query.
             results = retrieve_authorized_evidence(query, kb_id, context, RETRIEVE_TOP_K, document_key)
+            results = [chunk for chunk in results if not is_table_file(chunk.doc_name)]
             extra_retrieved.extend(results)
             return _rank(query, results, context, document_key)[0]
 
@@ -362,6 +380,17 @@ async def _run_rag_pipeline(
         if run is not None:
             run.extra.setdefault("metadata", {}).update({"extra_searches": len(extra_queries)})
 
+    if table_task:
+        if not table_task.done():
+            yield "status", "calculating"
+        calculated = await table_task
+        if calculated:
+            # Beside a calculated result, only passages that clearly match are worth showing.
+            reranked = calculated + [chunk for chunk in reranked if chunk.score >= GAP_RELEVANCE_SCORE]
+            retrieved = calculated + retrieved
+        if run is not None:
+            run.extra.setdefault("metadata", {}).update({"used_spreadsheet": bool(calculated)})
+
     if on_evidence is not None:
         on_evidence(retrieved, reranked)
 
@@ -369,8 +398,9 @@ async def _run_rag_pipeline(
         SourceCitation(
             chunk_id=result.chunk_id,
             doc_name=result.doc_name,
-            excerpt=_excerpt(result.text),
+            excerpt=result.metadata.get("summary") or _excerpt(result.text),
             document_id=source_document_id(result.s3_uri, context.tenant_id),
+            sql=result.metadata.get("sql"),
         )
         for result in reranked
     ]

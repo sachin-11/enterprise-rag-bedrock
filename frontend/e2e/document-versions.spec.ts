@@ -38,7 +38,7 @@ test("an admin replaces a document and restores the earlier version", async ({ p
   await expect(page.getByText("None. This is the first version.")).toBeVisible();
   const input = page.getByLabel("New version");
   await input.setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
-  await expect(page.getByText("Only PDF and Word (.docx) files are supported.")).toBeVisible();
+  await expect(page.getByText("Only PDF, Word (.docx), Excel (.xlsx) and CSV files are supported.")).toBeVisible();
   await input.setInputFiles({ name: "Leave policy 2027.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF new") });
 
   await expect(page.getByText("Version 2", { exact: true })).toBeVisible();

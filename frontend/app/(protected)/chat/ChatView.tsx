@@ -30,6 +30,7 @@ const STAGE_LABELS: Record<string, string> = {
   searching: "Searching your documents…",
   ranking: "Picking the most relevant parts…",
   searching_more: "Looking for the missing details…",
+  calculating: "Calculating from your spreadsheets…",
   writing: "Writing the answer…",
 };
 
@@ -465,7 +466,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploadInFlight}
-                title="Attach a document (.pdf, .docx)"
+                title="Attach a document (.pdf, .docx, .xlsx, .csv)"
                 aria-label="Attach a document"
                 className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-gray-300 text-gray-500 shadow-sm transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-300"
               >
@@ -708,6 +709,16 @@ function ChatBubble({
                       )}
                     </p>
                     <p className="mt-1 text-gray-500">{source.excerpt}</p>
+                    {source.sql && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer select-none text-gray-600 hover:text-gray-800">
+                          How this was calculated
+                        </summary>
+                        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-100 [overflow-wrap:anywhere]">
+                          {source.sql}
+                        </pre>
+                      </details>
+                    )}
                   </li>
                 );
               })}
