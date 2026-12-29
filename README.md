@@ -165,6 +165,7 @@ to apply.
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `FEEDBACK_CASES_ENABLED` | Lets admins turn thumbs-down answers into [test cases](#test-cases-from-feedback). Off by default. Needs `DATABASE_URL`, the migrations and LangSmith |
 | `GROUPS_ENABLED` | Lets admins share documents with [groups of members](#retrieval-isolation-tenant--per-document-sharing). Off by default. Needs `DATABASE_URL` and the migrations. Turning it off hides documents shared only with a group |
+| `GOOGLE_SERVICE_ACCOUNT_JSON`, `DRIVE_SYNC_INTERVAL_MINUTES` | Lets admins [sync Google Drive folders](#google-drive-folders): the JSON key of a service account, and how often to check (default 15). Off when empty. Needs `DATABASE_URL`, the migrations and `S3_VERSIONS_BUCKET_NAME` |
 | `MCP_ENABLED` | Lets users connect AI tools to the documents they may read (see [MCP](#mcp-mcp)). Off by default: those tools receive document text. Needs `DATABASE_URL` and the migrations |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
@@ -315,6 +316,16 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 | `GET/PUT /documents/{id}/shares` | View/set exactly which members can access a document (admin only) |
 | `POST /documents/sync-kb` | Trigger a Bedrock KB ingestion job (chunk + embed + index); admin only |
 | `POST /documents/{id}/ingest` | Alternative path: index into the standalone OpenSearch pipeline |
+
+#### Google Drive folders
+
+With `GOOGLE_SERVICE_ACCOUNT_JSON`, an admin connects a Drive folder on the Upload page. PDF, Word and Google Docs files directly in it become documents. A changed file becomes a new version, and a removed file's document is deleted.
+
+- **Access:** the app reads Drive as one read-only service account, so it stores no Google user's token. That account can open every organization's folder. So a folder's description must contain the organization's code, which only someone who can edit the folder can add. It is checked at every sync.
+- **Deleting:** documents are deleted only after Drive returned the complete list of files. If the folder can't be read, or is suddenly empty, all documents stay.
+- **Restarts:** each file's progress is in PostgreSQL, so an interrupted sync continues without duplicates. A claim on the folder's row keeps two servers from syncing it at once.
+
+Setup: in Google Cloud, enable the Drive API, create a service account without any role, and create a JSON key for it.
 
 #### Document versions
 

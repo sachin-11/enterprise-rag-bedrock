@@ -173,8 +173,19 @@ def read_version(archived: ArchivedVersion) -> tuple[bytes, str]:
     return stored["Body"].read(), stored["ContentType"]
 
 
-def delete_versions(tenant_id: str, document_id: str) -> None:
-    """For a document that is being deleted."""
+def delete_document_files(tenant_id: str, document_id: str) -> list[dict]:
+    """Deletes a document with its earlier versions. Returns the S3 objects it had, if any."""
+    s3 = get_s3_client()
+    prefix = f"{tenant_id}/{document_id}/"  # the tenant keeps a guessed ID from deleting another tenant's file
+    objects = s3.list_objects_v2(Bucket=settings.s3_bucket_name, Prefix=prefix).get("Contents", [])
+    # First, because a document whose files are gone can't be deleted again if this fails.
+    _delete_versions(tenant_id, document_id)
+    for obj in objects:
+        s3.delete_object(Bucket=settings.s3_bucket_name, Key=obj["Key"])
+    return objects
+
+
+def _delete_versions(tenant_id: str, document_id: str) -> None:
     if not settings.s3_versions_bucket_name:
         return
     for obj in _archive_objects(tenant_id, document_id):

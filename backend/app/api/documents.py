@@ -34,7 +34,6 @@ from app.models.kb_sync import SyncKBResponse
 from app.services import audit_service, auth_service, cache_service, document_version_service, group_service
 from app.services.bedrock_kb_service import (
     SHARED_WITH_METADATA_KEY,
-    TENANT_ID_METADATA_KEY,
     UPLOADED_BY_METADATA_KEY,
     BedrockKBError,
     get_document_statuses,
@@ -43,6 +42,8 @@ from app.services.bedrock_kb_service import (
 from app.services.document_link_service import create_link, create_version_link
 from app.services.document_store import (
     CONTENT_HASH_METADATA_KEY,
+    MAX_FILE_SIZE_BYTES,
+    create_document,
     delete_document,
     document_version,
     find_document_key,
@@ -50,6 +51,7 @@ from app.services.document_store import (
     latest_files,
     save_document,
 )
+from app.services.document_store import list_tenant_files as _list_tenant_files
 from app.services.ingestion_service import DocumentNotFoundError, ingest_document
 
 logger = logging.getLogger(__name__)
@@ -57,7 +59,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
-MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 _READ_CHUNK_SIZE = 1024 * 1024
 
 # A file Bedrock doesn't list yet is waiting for its first indexing job. After
@@ -98,22 +99,6 @@ def _aws_failure(message: str, context: RequestContext) -> HTTPException:
 
 def _tenant_prefix(tenant_id: str) -> str:
     return f"{tenant_id}/"
-
-
-def _list_tenant_files(tenant_id: str) -> list[dict]:
-    """List the newest file (not its .metadata.json sidecar) of every document under a tenant's S3 prefix.
-
-    S3 is the durable source of truth for "what documents does this tenant
-    have" — the in-memory document_store only tracks bookkeeping for the
-    separate OpenSearch ingest pipeline and doesn't survive a backend
-    restart, so list/delete/dedup must not depend on it.
-    """
-    s3_client = get_s3_client()
-    paginator = s3_client.get_paginator("list_objects_v2")
-    files = []
-    for page in paginator.paginate(Bucket=settings.s3_bucket_name, Prefix=_tenant_prefix(tenant_id)):
-        files += page.get("Contents", [])
-    return latest_files(files)
 
 
 def _parse_document_id_and_filename(tenant_id: str, key: str) -> tuple[str, str] | None:
@@ -275,52 +260,17 @@ async def upload_document(
         )
 
     document_id = str(uuid.uuid4())
-    s3_key = f"{tenant_id}/{document_id}/{file.filename}"
-
-    s3_client = get_s3_client()
     try:
         # Off the event loop, or saving one file would hold up every other request.
-        await run_in_threadpool(
-            s3_client.put_object,
-            Bucket=settings.s3_bucket_name,
-            Key=s3_key,
-            Body=contents,
-            ContentType=file.content_type or "application/octet-stream",
-            Metadata={CONTENT_HASH_METADATA_KEY: content_hash},
-        )
-        # Bedrock KB reads this sidecar during ingestion and attaches these
-        # attributes to every chunk derived from this file — that's what
-        # retrieve_from_kb's filter matches against (see
-        # bedrock_kb_service.py::_build_retrieval_filter). Without tenant_id,
-        # the filter would exclude this document entirely (fails closed).
-        # shared_with is OMITTED (not written as an empty list) — a newly
-        # uploaded document is private to its uploader (always the admin,
-        # since upload is admin-only) until explicitly shared via
-        # PUT /documents/{id}/shares. Bedrock KB rejects a STRING_LIST
-        # metadata attribute with an empty stringListValue outright
-        # ("String list values cannot be empty" — confirmed via the KB's
-        # CloudWatch ingestion logs after hitting exactly this), failing
-        # ingestion for the WHOLE document, not just that attribute — so an
-        # absent key is the only valid way to represent "shared with no one".
-        await run_in_threadpool(
-            s3_client.put_object,
-            Bucket=settings.s3_bucket_name,
-            Key=f"{s3_key}.metadata.json",
-            Body=json.dumps(
-                {
-                    "metadataAttributes": {
-                        TENANT_ID_METADATA_KEY: {
-                            "value": {"type": "STRING", "stringValue": tenant_id},
-                            "includeForEmbedding": False,
-                        },
-                        UPLOADED_BY_METADATA_KEY: {
-                            "value": {"type": "STRING", "stringValue": current_user.user_id},
-                            "includeForEmbedding": False,
-                        },
-                    }
-                }
-            ),
-            ContentType="application/json",
+        s3_key = await run_in_threadpool(
+            create_document,
+            tenant_id,
+            document_id,
+            file.filename,
+            contents,
+            file.content_type or "application/octet-stream",
+            content_hash,
+            current_user.user_id,
         )
     except (BotoCoreError, ClientError) as exc:
         raise _aws_failure("The upload couldn't be saved. Please try again.", current_user) from exc
@@ -402,34 +352,19 @@ async def delete_document_endpoint(
 ) -> DocumentDeleteResponse:
     tenant_id = current_user.tenant_id
 
-    # Scoping the lookup to the caller's own tenant prefix is what prevents
-    # one tenant from deleting another tenant's document_id even if they
-    # guess a valid UUID — there's nothing to find outside their own prefix.
-    prefix = f"{tenant_id}/{document_id}/"
-    s3_client = get_s3_client()
     try:
-        response = await run_in_threadpool(s3_client.list_objects_v2, Bucket=settings.s3_bucket_name, Prefix=prefix)
+        objects = await run_in_threadpool(document_version_service.delete_document_files, tenant_id, document_id)
     except (BotoCoreError, ClientError) as exc:
         raise _aws_failure("The document couldn't be deleted. Please try again.", current_user) from exc
-
-    keys = [obj["Key"] for obj in response.get("Contents", [])]
-    if not keys:
+    if not objects:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No document found with id '{document_id}'")
-
-    try:
-        # First, because a document whose files are gone can't be deleted again if this fails.
-        await run_in_threadpool(document_version_service.delete_versions, tenant_id, document_id)
-        for key in keys:
-            s3_client.delete_object(Bucket=settings.s3_bucket_name, Key=key)
-    except (BotoCoreError, ClientError) as exc:
-        raise _aws_failure("The document couldn't be deleted. Please try again.", current_user) from exc
 
     # Best-effort: also clears any bookkeeping left by the separate
     # OpenSearch ingest pipeline (app/services/ingestion_service.py), which
     # is keyed off this same in-memory store. A no-op if it was never there.
     delete_document(document_id)
 
-    primary_key = next((obj["Key"] for obj in latest_files(response["Contents"])), None)
+    primary_key = next((obj["Key"] for obj in latest_files(objects)), None)
     parsed = _parse_document_id_and_filename(tenant_id, primary_key) if primary_key else None
     await run_in_threadpool(
         audit_service.log_event,

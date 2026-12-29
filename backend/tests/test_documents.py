@@ -103,14 +103,14 @@ def test_aws_details_are_not_shown(monkeypatch):
 def test_saving_a_file_does_not_hold_up_other_requests(monkeypatch):
     saved_from = []
     s3 = SimpleNamespace(put_object=lambda **request: saved_from.append((request["Key"], _on_event_loop())))
-    monkeypatch.setattr("app.api.documents.get_s3_client", lambda: s3)
+    monkeypatch.setattr("app.services.document_store.get_s3_client", lambda: s3)
     monkeypatch.setattr("app.api.documents._find_duplicate_by_hash", lambda *_: None)
     monkeypatch.setattr("app.api.documents.audit_service.log_event", lambda *_: None)
     chat._as_user("tenant-a", is_admin=True)
     response = chat.client.post("/documents/upload", files={"file": ("a.pdf", b"%PDF", "application/pdf")})
     assert response.status_code == 201
     key = response.json()["s3_key"]
-    assert saved_from == [(key, False), (f"{key}.metadata.json", False)]
+    assert saved_from == [(f"{key}.metadata.json", False), (key, False)]
 
 
 def _on_event_loop():
