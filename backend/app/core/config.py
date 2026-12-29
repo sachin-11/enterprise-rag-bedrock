@@ -12,6 +12,9 @@ class Settings(BaseModel):
     aws_secret_access_key: str = os.getenv("AWS_SECRET_ACCESS_KEY", "")
     bedrock_kb_id: str = os.getenv("BEDROCK_KB_ID", "")
     s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "")
+    # Earlier versions of replaced documents. Empty turns replacing off. Must not be a
+    # bucket the Knowledge Base reads, or outdated text would be indexed.
+    s3_versions_bucket_name: str = os.getenv("S3_VERSIONS_BUCKET_NAME", "")
     opensearch_endpoint: str = os.getenv("OPENSEARCH_ENDPOINT", "")
     cohere_api_key: str = os.getenv("COHERE_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")

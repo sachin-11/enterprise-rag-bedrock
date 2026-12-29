@@ -25,11 +25,13 @@ from app.models.document import (
     DocumentSharingResponse,
     DocumentSummary,
     DocumentUploadResponse,
+    DocumentVersion,
+    DocumentVersionsResponse,
     IngestResponse,
     UpdateSharingRequest,
 )
 from app.models.kb_sync import SyncKBResponse
-from app.services import audit_service, auth_service, cache_service
+from app.services import audit_service, auth_service, cache_service, document_version_service
 from app.services.bedrock_kb_service import (
     SHARED_WITH_METADATA_KEY,
     TENANT_ID_METADATA_KEY,
@@ -38,8 +40,16 @@ from app.services.bedrock_kb_service import (
     get_document_statuses,
     sync_knowledge_base,
 )
-from app.services.document_link_service import create_link
-from app.services.document_store import delete_document, find_document_key, get_document, save_document
+from app.services.document_link_service import create_link, create_version_link
+from app.services.document_store import (
+    CONTENT_HASH_METADATA_KEY,
+    delete_document,
+    document_version,
+    find_document_key,
+    get_document,
+    latest_files,
+    save_document,
+)
 from app.services.ingestion_service import DocumentNotFoundError, ingest_document
 
 logger = logging.getLogger(__name__)
@@ -49,7 +59,6 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
 _READ_CHUNK_SIZE = 1024 * 1024
-CONTENT_HASH_METADATA_KEY = "content-hash"
 
 # A file Bedrock doesn't list yet is waiting for its first indexing job. After
 # this long, no job is coming on its own.
@@ -92,7 +101,7 @@ def _tenant_prefix(tenant_id: str) -> str:
 
 
 def _list_tenant_files(tenant_id: str) -> list[dict]:
-    """List every uploaded file (not its .metadata.json sidecar) under a tenant's S3 prefix.
+    """List the newest file (not its .metadata.json sidecar) of every document under a tenant's S3 prefix.
 
     S3 is the durable source of truth for "what documents does this tenant
     have" — the in-memory document_store only tracks bookkeeping for the
@@ -103,17 +112,17 @@ def _list_tenant_files(tenant_id: str) -> list[dict]:
     paginator = s3_client.get_paginator("list_objects_v2")
     files = []
     for page in paginator.paginate(Bucket=settings.s3_bucket_name, Prefix=_tenant_prefix(tenant_id)):
-        for obj in page.get("Contents", []):
-            if not obj["Key"].endswith(".metadata.json"):
-                files.append(obj)
-    return files
+        files += page.get("Contents", [])
+    return latest_files(files)
 
 
 def _parse_document_id_and_filename(tenant_id: str, key: str) -> tuple[str, str] | None:
-    # Keys are written as "{tenant_id}/{document_id}/{filename}" at upload time.
+    # See document_store.document_version for the two forms a key can have.
     rest = key[len(_tenant_prefix(tenant_id)) :]
-    parts = rest.split("/", 1)
-    return (parts[0], parts[1]) if len(parts) == 2 else None
+    document_id, _, filename = rest.partition("/")
+    if document_version(key) > 1:
+        filename = filename.partition("/")[2]
+    return (document_id, filename) if filename else None
 
 
 def _find_duplicate_by_hash(tenant_id: str, content_hash: str) -> dict | None:
@@ -208,17 +217,8 @@ async def _read_with_limit(file: UploadFile, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-@router.post(
-    "/upload",
-    response_model=DocumentUploadResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def upload_document(
-    file: UploadFile = File(...),
-    current_user: RequestContext = Depends(require_admin_context),
-) -> DocumentUploadResponse:
-    tenant_id = current_user.tenant_id
-
+async def _read_document(file: UploadFile) -> bytes:
+    """The contents of a file this app accepts. Raises the error to show otherwise."""
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is missing a filename")
 
@@ -232,7 +232,20 @@ async def upload_document(
     contents = await _read_with_limit(file, MAX_FILE_SIZE_BYTES)
     if not contents:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty")
+    return contents
 
+
+@router.post(
+    "/upload",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_document(
+    file: UploadFile = File(...),
+    current_user: RequestContext = Depends(require_admin_context),
+) -> DocumentUploadResponse:
+    tenant_id = current_user.tenant_id
+    contents = await _read_document(file)
     content_hash = hashlib.sha256(contents).hexdigest()
     try:
         existing = await run_in_threadpool(_find_duplicate_by_hash, tenant_id, content_hash)
@@ -354,11 +367,13 @@ async def list_documents_endpoint(current_user: RequestContext = Depends(get_req
                 status="uploaded"
                 if statuses is None
                 else _document_status(statuses.get(f"s3://{settings.s3_bucket_name}/{obj['Key']}"), obj["LastModified"]),
+                version=document_version(obj["Key"]),
             )
         )
 
     summaries.sort(key=lambda doc: doc.upload_timestamp, reverse=True)
-    return DocumentListResponse(documents=summaries)
+    can_replace = current_user.is_admin and bool(settings.s3_versions_bucket_name)
+    return DocumentListResponse(documents=summaries, can_replace=can_replace)
 
 
 @router.delete(
@@ -387,6 +402,8 @@ async def delete_document_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No document found with id '{document_id}'")
 
     try:
+        # First, because a document whose files are gone can't be deleted again if this fails.
+        await run_in_threadpool(document_version_service.delete_versions, tenant_id, document_id)
         for key in keys:
             s3_client.delete_object(Bucket=settings.s3_bucket_name, Key=key)
     except (BotoCoreError, ClientError) as exc:
@@ -397,7 +414,7 @@ async def delete_document_endpoint(
     # is keyed off this same in-memory store. A no-op if it was never there.
     delete_document(document_id)
 
-    primary_key = next((key for key in keys if not key.endswith(".metadata.json")), None)
+    primary_key = next((obj["Key"] for obj in latest_files(response["Contents"])), None)
     parsed = _parse_document_id_and_filename(tenant_id, primary_key) if primary_key else None
     await run_in_threadpool(
         audit_service.log_event,
@@ -410,6 +427,140 @@ async def delete_document_endpoint(
     cache_service.invalidate_tenant(tenant_id)
 
     return DocumentDeleteResponse(document_id=document_id, deleted=True)
+
+
+def _require_versions() -> None:
+    if not settings.s3_versions_bucket_name:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Replacing documents isn't turned on.")
+
+
+async def _run_on_version(message: str, context: RequestContext, action, *args):
+    try:
+        return await run_in_threadpool(action, *args)
+    except document_version_service.DocumentNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This document or version doesn't exist any more.") from exc
+    except document_version_service.VersionConflictError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Someone else is replacing this document. Try again in a few minutes."
+        ) from exc
+    except (BotoCoreError, ClientError) as exc:
+        raise _aws_failure(message, context) from exc
+
+
+async def _replace(
+    context: RequestContext, document_id: str, filename: str, contents: bytes, content_type: str, audit_note: str = ""
+) -> DocumentUploadResponse:
+    tenant_id = context.tenant_id
+    content_hash = hashlib.sha256(contents).hexdigest()
+
+    def replace() -> tuple[str, bool]:
+        current_key = find_document_key(tenant_id, document_id)
+        if current_key is None:
+            raise document_version_service.DocumentNotFoundError
+        current = get_s3_client().head_object(Bucket=settings.s3_bucket_name, Key=current_key)
+        if current.get("Metadata", {}).get(CONTENT_HASH_METADATA_KEY) == content_hash:
+            return current_key, True
+        new_key = document_version_service.replace_file(
+            tenant_id, document_id, filename, contents, content_type, content_hash
+        )
+        return new_key, False
+
+    key, is_duplicate = await _run_on_version(
+        "The new version couldn't be saved. Please try again.", context, replace
+    )
+    version = document_version(key)
+    if not is_duplicate:
+        delete_document(document_id)  # the OpenSearch pipeline's record names the old file
+        cache_service.invalidate_tenant(tenant_id)
+        await run_in_threadpool(
+            audit_service.log_event,
+            tenant_id,
+            context.user_id,
+            context.email,
+            audit_service.ACTION_DOCUMENT_REPLACED,
+            filename,
+            f"version {version}{audit_note}",
+        )
+    return DocumentUploadResponse(
+        document_id=document_id, s3_key=key, status="uploaded", duplicate=is_duplicate, version=version
+    )
+
+
+@router.post(
+    "/{document_id}/versions",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_versions)],
+)
+async def upload_new_version(
+    document_id: uuid.UUID,
+    file: UploadFile = File(...),
+    current_user: RequestContext = Depends(require_admin_context),
+) -> DocumentUploadResponse:
+    """Replaces a document's file. Its ID and sharing stay; duplicate=True means nothing changed."""
+    contents = await _read_document(file)
+    filename = Path(file.filename).name
+    content_type = file.content_type or "application/octet-stream"
+    return await _replace(current_user, str(document_id), filename, contents, content_type)
+
+
+@router.get(
+    "/{document_id}/versions", response_model=DocumentVersionsResponse, dependencies=[Depends(_require_versions)]
+)
+async def list_document_versions(
+    document_id: uuid.UUID, current_user: RequestContext = Depends(require_admin_context)
+) -> DocumentVersionsResponse:
+    current_key, earlier = await _run_on_version(
+        "The versions couldn't be loaded. Please try again.",
+        current_user,
+        document_version_service.list_versions,
+        current_user.tenant_id,
+        str(document_id),
+    )
+    return DocumentVersionsResponse(
+        current_version=document_version(current_key),
+        earlier=[
+            DocumentVersion(version=v.version, filename=v.filename, replaced_at=v.replaced_at) for v in earlier
+        ],
+    )
+
+
+@router.post(
+    "/{document_id}/versions/{version}/restore",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_require_versions)],
+)
+async def restore_document_version(
+    document_id: uuid.UUID, version: int, current_user: RequestContext = Depends(require_admin_context)
+) -> DocumentUploadResponse:
+    """Makes a copy of an earlier version the newest one, so no version is ever lost."""
+
+    def read() -> tuple[str, bytes, str]:
+        archived = document_version_service.find_version(current_user.tenant_id, str(document_id), version)
+        return archived.filename, *document_version_service.read_version(archived)
+
+    filename, contents, content_type = await _run_on_version(
+        "The version couldn't be restored. Please try again.", current_user, read
+    )
+    return await _replace(
+        current_user, str(document_id), filename, contents, content_type, f", restored from version {version}"
+    )
+
+
+@router.post(
+    "/{document_id}/versions/{version}/link",
+    response_model=DocumentLinkResponse,
+    dependencies=[Depends(_require_versions)],
+)
+async def create_document_version_link(
+    document_id: uuid.UUID, version: int, current_user: RequestContext = Depends(require_admin_context)
+) -> DocumentLinkResponse:
+    def link() -> DocumentLinkResponse:
+        archived = document_version_service.find_version(current_user.tenant_id, str(document_id), version)
+        return create_version_link(archived.key)
+
+    return await _run_on_version("The version couldn't be opened. Please try again.", current_user, link)
 
 
 @router.get(

@@ -148,6 +148,7 @@ to apply.
 | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | AWS credentials for every service below |
 | `BEDROCK_KB_ID` | Knowledge Base ID — retrieval source for `/chat/query` |
 | `S3_BUCKET_NAME` | Bucket backing the Knowledge Base's data source and document storage |
+| `S3_VERSIONS_BUCKET_NAME` | Private bucket for [earlier versions](#document-versions) of replaced documents. The Knowledge Base must not read it. Empty turns replacing off |
 | `COHERE_API_KEY` | Reranking (`retrieval_service.rerank_with_cohere`) |
 | `OPENAI_API_KEY` | Query rewriting, optional HyDE, and final answer generation |
 | `OPENSEARCH_ENDPOINT` | Only needed for the standalone hybrid-retrieval path below — unused by default |
@@ -304,11 +305,23 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 |---|---|
 | `POST /documents/upload` | Upload a PDF/DOCX to S3 (admin only) |
 | `GET /documents` | List documents visible to the caller (all, for an admin; shared-with-me, for a member), with their indexing status |
-| `DELETE /documents/{id}` | Delete a document (admin only) |
+| `DELETE /documents/{id}` | Delete a document and its earlier versions (admin only) |
+| `GET/POST /documents/{id}/versions` | List earlier versions, or upload a new one (admin only) |
+| `POST /documents/{id}/versions/{n}/restore`, `.../link` | Make an earlier version the newest again, or open it (admin only) |
 | `POST /documents/{id}/link` | A 5-minute link to the original file, for anyone who may read it. A PDF opens at the page that contains the cited `excerpt` |
 | `GET/PUT /documents/{id}/shares` | View/set exactly which members can access a document (admin only) |
 | `POST /documents/sync-kb` | Trigger a Bedrock KB ingestion job (chunk + embed + index); admin only |
 | `POST /documents/{id}/ingest` | Alternative path: index into the standalone OpenSearch pipeline |
+
+#### Document versions
+
+Uploading a new version keeps the document's ID and sharing. The Knowledge Base indexes everything in the documents bucket, so only the newest file stays there and earlier ones move to `S3_VERSIONS_BUCKET_NAME`.
+
+- Each version has its own S3 key. The index holds the old text until the next sync, but the old key's `.metadata.json` is deleted, so the access check that runs on every search refuses that text at once.
+- The document can't be searched until its new version is indexed, usually a few minutes. No answer is preferred to an outdated one.
+- If a step fails, the document stays as it was. Of two admins replacing it at the same moment, one gets a 409.
+- Restoring copies an earlier version to a new one, so history is never rewritten.
+- A citation in an older chat opens the newest version, which may no longer contain the cited text.
 
 ### Tickets (`/tickets`)
 

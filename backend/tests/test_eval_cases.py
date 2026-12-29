@@ -133,7 +133,8 @@ def test_a_saved_case_leaves_the_list_and_outlives_its_trace(sessions, langsmith
     assert audit == ["eval_case_saved", "eval_case_saved"]
 
 
-def test_a_case_replays_the_question_as_the_person_who_asked(sessions, langsmith):
+def test_a_case_replays_the_question_as_the_person_who_asked(sessions, langsmith, monkeypatch):
+    monkeypatch.setattr(eval_case_service, "find_document_key", lambda tenant_id, document_id: None)  # deleted since
     history = [{"role": "user", "content": "Leave policy? password: hunter2hunter2"}, {"role": "assistant", "content": "Yes."}]
     asked = _run(
         "And for managers?", role="admin", chat_history=history, history_summary="About leave.", document_key="a/b.pdf"

@@ -39,6 +39,7 @@ const loadLog = () => getAuditLog(LOG_DAYS);
 
 const ACTION_LABELS: Record<string, string> = {
   document_uploaded: "uploaded a document",
+  document_replaced: "uploaded a new version of a document",
   document_deleted: "deleted a document",
   document_shared: "changed who can see a document",
   user_suspended: "suspended a member",

@@ -30,6 +30,7 @@ class DocumentUploadResponse(BaseModel):
     s3_key: str
     status: str
     duplicate: bool = False
+    version: int = 1
 
 
 class DocumentSummary(BaseModel):
@@ -38,10 +39,23 @@ class DocumentSummary(BaseModel):
     upload_timestamp: datetime
     # "uploaded" means stored, but its indexing status isn't known.
     status: Literal["uploaded", "processing", "ready", "failed"]
+    version: int = 1
 
 
 class DocumentListResponse(BaseModel):
     documents: list[DocumentSummary]
+    can_replace: bool = False
+
+
+class DocumentVersion(BaseModel):
+    version: int
+    filename: str
+    replaced_at: datetime
+
+
+class DocumentVersionsResponse(BaseModel):
+    current_version: int
+    earlier: list[DocumentVersion]  # newest first
 
 
 class DocumentDeleteResponse(BaseModel):
