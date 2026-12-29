@@ -21,7 +21,7 @@ _ESCALATE = re.compile(
     r"|\binsaan\s+se\b.{0,20}\bbaat\b",
     re.IGNORECASE,
 )
-_WRITE_VERB = r"(?:create|raise|submit|book|cancel|update)"
+_WRITE_VERB = r"(?:create|raise|submit|book|cancel|update|open(?=\s+an?\b))"
 _WRITE_OBJECT = r"(?:ticket|leave|request|case)"
 _WRITE_TOOL = re.compile(
     # Imperative at the start of a sentence: "Please cancel my leave".
@@ -29,7 +29,15 @@ _WRITE_TOOL = re.compile(
     r"(?:(?:can|could|will|would) you\s+(?:please\s+)?|i (?:want|need) to\s+|i(?:'d| would) like to\s+)?"
     rf"{_WRITE_VERB}\b(?!\s+on\b).*\b{_WRITE_OBJECT}\b"
     # Hinglish imperative: "meri leave cancel kar do".
-    rf"|\b{_WRITE_OBJECT}\b.{{0,20}}\b{_WRITE_VERB}\s+(?:karo|kardo|kar do|kar dijiye|kar dena)\b",
+    rf"|\b{_WRITE_OBJECT}\b.{{0,20}}\b{_WRITE_VERB}\s+(?:karo|kardo|kar do|kar dijiye|kar dena)\b"
+    # "ticket bana do", but not "ticket kaise banao" (a how-to question).
+    rf"|\b{_WRITE_OBJECT}\b(?:(?!\bkaise\b).){{0,20}}\b(?:bana|khol)\s*(?:o|do|dijiye|dena)\b",
+    re.IGNORECASE,
+)
+# Which of the write requests is a new ticket, the only one supported so far.
+_CREATE_TICKET = re.compile(
+    r"\b(?:create|raise|submit|open)\b.{0,40}\bticket\b"
+    r"|\bticket\b.{0,20}\b(?:create|raise|submit|bana|khol)",
     re.IGNORECASE,
 )
 _RECORD = r"(?:balance|ticket status|status of my ticket)"
@@ -54,3 +62,7 @@ def route_request(message: str) -> RouteType:
     if _READ_TOOL.search(text):
         return RouteType.TOOL_READ
     return RouteType.RAG
+
+
+def is_new_ticket_request(message: str) -> bool:
+    return route_request(message) is RouteType.TOOL_WRITE and _CREATE_TICKET.search(message) is not None

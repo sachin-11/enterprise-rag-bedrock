@@ -114,6 +114,9 @@ class Settings(BaseModel):
         "DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/enterprise_rag"
     )
     conversation_store_backend: str = os.getenv("CONVERSATION_STORE_BACKEND", "dynamodb").lower()
+    # Lets the chat draft support tickets that the user confirms. Needs DATABASE_URL
+    # with the migrations applied (alembic upgrade head).
+    tickets_enabled: bool = os.getenv("TICKETS_ENABLED", "false").lower() == "true"
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

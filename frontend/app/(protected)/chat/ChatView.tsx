@@ -9,14 +9,16 @@ import { submitFeedback } from "../../lib/chat";
 import { ALLOWED_EXTENSIONS, fileProblem, indexDocument, uploadFile } from "../../lib/documents";
 import { useChatShell } from "./ChatShell";
 import { EmptyState } from "./EmptyState";
+import { TicketCard } from "./TicketCard";
 import type { Message, Source } from "./types";
 import { useDocuments } from "./useDocuments";
 
 interface StreamEvent {
-  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "token" | "error" | "done";
+  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "ticket" | "token" | "error" | "done";
   conversation_id?: string;
   run_id?: string;
   stage?: string;
+  ticket_id?: string;
   sources?: Source[];
   text?: string;
   detail?: string;
@@ -240,6 +242,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       let runId: string | undefined;
       let newConversationId: string | null = null;
       let notFound = false;
+      let ticketId: string | undefined;
       let isDone = false;
       let notice: string | undefined;
 
@@ -269,6 +272,8 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
             sources = event.sources;
           } else if (event.type === "not_found") {
             notFound = true;
+          } else if (event.type === "ticket" && event.ticket_id) {
+            ticketId = event.ticket_id;
           } else if (event.type === "token" && event.text) {
             text += event.text;
             setStreamingMessage({ content: text, sources });
@@ -300,6 +305,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           notice,
           retryQuery: isDone ? undefined : query,
           notFound,
+          ticketId,
           runId,
         },
       ]);
@@ -464,7 +470,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
                 aria-label="Attach a document"
                 className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-gray-300 text-gray-500 shadow-sm transition-colors hover:bg-gray-50 hover:text-gray-700 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-300"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-5 w-5">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-5 w-5">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
                 </svg>
               </button>
@@ -477,7 +483,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
             aria-label="Your question"
             placeholder="Ask a question..."
             rows={1}
-            className="flex-1 resize-none rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 shadow-sm placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
+            className="flex-1 resize-none rounded-lg border border-gray-300 px-3.5 py-2.5 text-sm text-gray-900 shadow-sm placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
           />
           {isLoading ? (
             <button
@@ -497,7 +503,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
               aria-label="Send message"
               className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm transition-all hover:shadow-md disabled:cursor-not-allowed disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="h-5 w-5">
+              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="h-5 w-5">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18" />
               </svg>
             </button>
@@ -644,6 +650,8 @@ function ChatBubble({
         ) : (
           message.content && <MarkdownContent content={message.content} />
         )}
+
+        {message.ticketId && <TicketCard ticketId={message.ticketId} />}
 
         {message.notFound && (
           <div className="mt-1 text-gray-500">

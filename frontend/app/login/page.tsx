@@ -49,6 +49,7 @@ export default function LoginPage() {
             </label>
             <input
               id="email"
+              autoComplete="email"
               type="email"
               required
               value={email}
@@ -68,6 +69,7 @@ export default function LoginPage() {
             </div>
             <input
               id="password"
+              autoComplete="current-password"
               type="password"
               required
               value={password}
@@ -77,7 +79,7 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
           )}
 
           <button

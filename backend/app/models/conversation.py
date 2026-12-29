@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field, field_validator
 
 from app.models.chat import SourceCitation, is_not_found
+from app.models.ticket import drafted_ticket_id
 
 
 class MessageRecord(BaseModel):
@@ -20,6 +21,12 @@ class MessageRecord(BaseModel):
     @property
     def not_found(self) -> bool:
         return self.role == "assistant" and is_not_found(self.content)
+
+    @computed_field
+    @property
+    def ticket_id(self) -> str | None:
+        """The ticket this reply drafted, so a reopened chat shows it again."""
+        return drafted_ticket_id(self.content) if self.role == "assistant" else None
 
 
 class ConversationSummary(BaseModel):

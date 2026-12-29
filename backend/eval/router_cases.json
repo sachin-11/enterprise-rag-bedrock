@@ -134,5 +134,25 @@
   {
     "message": "Does a travel agent have to book flights?",
     "expected": "rag"
+  },
+  {
+    "message": "Laptop kharab hai, ticket bana do",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Open a ticket for my VPN problem",
+    "expected": "tool_write"
+  },
+  {
+    "message": "Ticket kaise banate hain?",
+    "expected": "rag"
+  },
+  {
+    "message": "How do I create a ticket?",
+    "expected": "rag"
+  },
+  {
+    "message": "Open leave requests policy",
+    "expected": "rag"
   }
 ]

@@ -21,6 +21,14 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres: # for the migrations and the simultaneous-confirm test
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - run: pipx install poetry==2.5.3
@@ -32,6 +40,8 @@ jobs:
       - run: poetry check --lock
       - run: poetry install --no-root --only main,dev
       - name: Tests (includes offline tenant-isolation and ACL attacks)
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:test@localhost:5432/test
         run: poetry run python -m pytest -q
       - name: Router eval
         run: poetry run python scripts/run_eval.py --suite router

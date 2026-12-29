@@ -1,3 +1,4 @@
 from app.db.models.core import ChannelIdentity, Conversation, Message, Tenant, User
+from app.db.models.ticket import Ticket
 
-__all__ = ["Tenant", "User", "Conversation", "Message", "ChannelIdentity"]
+__all__ = ["Tenant", "User", "Conversation", "Message", "ChannelIdentity", "Ticket"]

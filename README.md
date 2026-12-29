@@ -155,6 +155,7 @@ to apply.
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`, `COGNITO_REGION` | Auth — every request's tenant/role comes from here, never a client header |
 | `COOKIE_SECURE` | `False` for local http dev; `True` once served over https |
 | `DYNAMODB_CONVERSATIONS_TABLE`, `DYNAMODB_MESSAGES_TABLE` | Per-user chat history (conversations are private; documents are shared per-org) |
+| `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
 | `REDIS_URL`, `RATE_LIMIT_ENABLED`, `SEMANTIC_CACHE_BACKEND` | Shared Redis backend, distributed API rate limiting, and semantic-cache backend (`memory` or `redis`) |
@@ -269,6 +270,17 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 | `GET/PUT /documents/{id}/shares` | View/set exactly which members can access a document (admin only) |
 | `POST /documents/sync-kb` | Trigger a Bedrock KB ingestion job (chunk + embed + index); admin only |
 | `POST /documents/{id}/ingest` | Alternative path: index into the standalone OpenSearch pipeline |
+
+### Tickets (`/tickets`)
+
+Asking in chat ("create a ticket: my laptop won't start") saves a draft. Only its author can see it, and it becomes a ticket only when they confirm it, within 30 minutes.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /tickets/{id}` | The caller's own ticket or draft |
+| `POST /tickets/{id}/confirm` | Creates the ticket. Safe to repeat: the ticket ID is the idempotency key |
+| `POST /tickets/{id}/cancel` | Discards a draft |
+| `GET /admin/tickets`, `POST /admin/tickets/{id}/resolve` | Org admins only |
 
 ### Admin (`/admin`) — all endpoints require the caller to be an org admin
 

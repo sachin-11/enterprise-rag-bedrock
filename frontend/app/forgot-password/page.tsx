@@ -57,6 +57,7 @@ export default function ForgotPasswordPage() {
               </label>
               <input
                 id="email"
+                autoComplete="email"
                 type="email"
                 required
                 value={email}
@@ -66,7 +67,7 @@ export default function ForgotPasswordPage() {
             </div>
 
             {error && (
-              <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+              <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
             )}
 
             <button

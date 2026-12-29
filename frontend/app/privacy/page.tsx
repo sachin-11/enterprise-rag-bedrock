@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Footer } from "../components/Footer";
 
-export const metadata: Metadata = { title: "Privacy · Enterprise RAG" };
+export const metadata: Metadata = { title: "Privacy" };
 
 const services = [
   { name: "Amazon Web Services", use: "stores documents, chats and accounts, searches documents, and sends invite emails" },

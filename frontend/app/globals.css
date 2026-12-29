@@ -1,3 +1,10 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* One focus ring for keyboard users, visible on both the white pages and the navy bars. */
+@layer base {
+  :is(a, button, summary, input[type="checkbox"], input[type="file"]):focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-blue-500;
+  }
+}

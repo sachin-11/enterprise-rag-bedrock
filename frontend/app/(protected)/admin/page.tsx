@@ -8,11 +8,13 @@ import { ErrorsTab } from "./ErrorsTab";
 import { OverviewTab } from "./OverviewTab";
 import { QualityTab } from "./QualityTab";
 import { TeamTab } from "./TeamTab";
+import { TicketsTab } from "./TicketsTab";
 
 const TABS = [
   { id: "overview", label: "Overview", Content: OverviewTab },
   { id: "quality", label: "Quality", Content: QualityTab },
   { id: "errors", label: "Errors", Content: ErrorsTab },
+  { id: "tickets", label: "Tickets", Content: TicketsTab },
   { id: "team", label: "Team", Content: TeamTab },
 ] as const;
 
@@ -53,7 +55,7 @@ function AdminTabs() {
               href={tab.id === "overview" ? "/admin" : `/admin?tab=${tab.id}`}
               scroll={false}
               aria-current={current === tab.id ? "page" : undefined}
-              className={`shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+              className={`shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:-outline-offset-2 ${
                 current === tab.id
                   ? "border-blue-600 text-blue-700"
                   : "border-transparent text-gray-600 hover:border-gray-300 hover:text-gray-900"

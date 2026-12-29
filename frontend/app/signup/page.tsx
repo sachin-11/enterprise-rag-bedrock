@@ -76,6 +76,7 @@ export default function SignupPage() {
             </label>
             <input
               id="email"
+              autoComplete="email"
               type="email"
               required
               value={email}
@@ -90,6 +91,7 @@ export default function SignupPage() {
             </label>
             <input
               id="password"
+              autoComplete="new-password"
               type="password"
               required
               minLength={8}
@@ -101,7 +103,7 @@ export default function SignupPage() {
           </div>
 
           {error && (
-            <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
           )}
 
           <button

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useAuth } from "../context/AuthProvider";
+import { AccountMenu } from "./AccountMenu";
 
 const baseLinks = [
   {
@@ -58,39 +59,39 @@ const adminLink = {
 
 export function Nav() {
   const pathname = usePathname();
-  const router = useRouter();
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
   const links = user?.is_admin ? [baseLinks[0], uploadLink, baseLinks[1], adminLink] : baseLinks;
 
-  const handleLogout = async () => {
-    await logout();
-    router.push("/login");
-  };
-
   return (
-    <header className="sticky top-0 z-10 border-b border-slate-800 bg-slate-900">
-      <div className="flex items-center justify-between px-5 py-2.5">
-        <div className="flex items-center gap-8">
-          <Link href="/" className="flex items-center gap-2.5 text-sm font-semibold text-white">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-bold text-white shadow-sm">
+    // Above the chat drawer, so the account menu is never covered.
+    <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-900">
+      <div className="flex items-center justify-between gap-3 px-4 py-2 md:px-5">
+        <div className="flex min-w-0 items-center gap-2 md:gap-8">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5 rounded-md text-sm font-semibold text-white">
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-blue-500 to-indigo-600 text-xs font-bold text-white shadow-sm"
+            >
               R
             </span>
-            <span className="tracking-tight">Enterprise RAG</span>
+            {/* Signed in on a phone, the page links need this space. */}
+            <span className={`tracking-tight ${user ? "sr-only md:not-sr-only" : ""}`}>Enterprise RAG</span>
           </Link>
 
           {user && (
-            <nav className="flex items-center gap-1 text-sm">
+            <nav aria-label="Main" className="flex items-center gap-0.5 md:gap-1">
               {links.map((link) => {
                 const isActive = pathname === link.href || pathname.startsWith(`${link.href}/`);
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
-                      isActive ? "bg-slate-800 text-white" : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
+                    aria-current={isActive ? "page" : undefined}
+                    className={`flex flex-col items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors min-[360px]:px-2 md:flex-row md:gap-1.5 md:px-3 md:py-1.5 md:text-sm ${
+                      isActive ? "bg-slate-800 text-white" : "text-slate-300 hover:bg-slate-800/60 hover:text-white"
                     }`}
                   >
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-4 w-4">
+                    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-5 w-5 md:h-4 md:w-4">
                       {link.icon}
                     </svg>
                     {link.label}
@@ -103,22 +104,9 @@ export function Nav() {
 
         {!loading &&
           (user ? (
-            <div className="flex min-w-0 items-center gap-3 border-l border-slate-800 pl-4">
-              <div className="min-w-0 text-right leading-tight">
-                <p className="max-w-[240px] truncate text-sm font-medium text-slate-100">{user.email}</p>
-                <span className="mt-0.5 inline-block rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-400">
-                  {user.tenant_id}
-                </span>
-              </div>
-              <button
-                onClick={() => void handleLogout()}
-                className="shrink-0 rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-800 hover:text-white"
-              >
-                Log out
-              </button>
-            </div>
+            <AccountMenu user={user} />
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Link
                 href="/login"
                 className="rounded-md px-3 py-1.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"

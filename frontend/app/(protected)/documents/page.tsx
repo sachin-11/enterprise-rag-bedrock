@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorState } from "../../components/ErrorState";
+import { useToast } from "../../components/Toasts";
 import { useAuth } from "../../context/AuthProvider";
 import {
   deleteDocument,
@@ -20,6 +21,7 @@ const REFRESH_MS = 5000;
 export default function DocumentsPage() {
   const { user } = useAuth();
   const isAdmin = user?.is_admin ?? false;
+  const showToast = useToast();
 
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -71,8 +73,9 @@ export default function DocumentsPage() {
     }
   }, [load]);
 
-  const handleDelete = async (documentId: string) => {
+  const handleDelete = async ({ document_id: documentId, filename }: DocumentSummary) => {
     await deleteDocument(documentId);
+    showToast(`“${filename}” was deleted.`);
     setDocuments((prev) => prev && prev.filter((d) => d.document_id !== documentId));
     // Chat can't use the document any more; the sync only clears what is left in the search index.
     void sync();
@@ -181,6 +184,7 @@ export default function DocumentsPage() {
                         documentId={doc.document_id}
                         onSaved={() => {
                           setSharingId(null);
+                          showToast(`Sharing for “${doc.filename}” was saved.`);
                           void sync();
                         }}
                         onClose={() => setSharingId(null)}
@@ -199,7 +203,7 @@ export default function DocumentsPage() {
           title="Delete this document?"
           confirmLabel="Delete"
           busyLabel="Deleting…"
-          onConfirm={() => handleDelete(deleting.document_id)}
+          onConfirm={() => handleDelete(deleting)}
           onClose={() => setDeleting(null)}
         >
           “{deleting.filename}” will be deleted for everyone in your workspace. New answers won&apos;t use it. This
