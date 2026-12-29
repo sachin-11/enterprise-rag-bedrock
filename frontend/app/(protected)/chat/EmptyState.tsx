@@ -22,11 +22,13 @@ interface SuggestedQuestion {
 const DEMO_QUESTIONS: SuggestedQuestion[] = [
   { text: "How many PTO days do I get, and can I carry them over?", note: "Answer with its source" },
   { text: "What is the hotel limit on a business trip, and do I need a receipt?", note: "Needs two documents" },
+  { text: "Who had the most sales in March 2026, and how much?", note: "Calculated from a spreadsheet" },
   { text: "VPN error NR-4012 aa raha hai, kya karu?", note: "Asked in Hinglish" },
-  { text: "What does error NR-4020 mean?", note: "Exact code" },
   { text: "What is the salary band for a Senior Robotics Engineer?", note: "In a document you can't access" },
   { text: "Does the company pay for gym memberships?", note: "Not in the documents" },
 ];
+
+const isSpreadsheet = (document: DocumentSummary) => /\.(xlsx|csv)$/i.test(document.filename);
 
 /**
  * Up to four questions about the newest documents. They name the document
@@ -34,6 +36,14 @@ const DEMO_QUESTIONS: SuggestedQuestion[] = [
  * related passages.
  */
 function suggestQuestions(documents: DocumentSummary[], chosenDocument?: DocumentSummary): string[] {
+  if (chosenDocument && isSpreadsheet(chosenDocument)) {
+    return [
+      "How many rows are there, and what does each column hold?",
+      "What are the totals of the number columns?",
+      "Which are the five highest values?",
+      "How does it break down by category?",
+    ];
+  }
   if (chosenDocument) {
     return [
       "What is this document about?",
@@ -42,13 +52,18 @@ function suggestQuestions(documents: DocumentSummary[], chosenDocument?: Documen
       "Which people or organizations does it mention?",
     ];
   }
+  const hasOnlySpreadsheets = documents.every(isSpreadsheet);
   const names = [...documents]
+    .filter((document) => hasOnlySpreadsheets || !isSpreadsheet(document))
     .filter((document) => document.status !== "processing" && document.status !== "failed")
     .sort((a, b) => Date.parse(b.upload_timestamp) - Date.parse(a.upload_timestamp))
     .map((document) => document.filename)
     .filter((name, index, all) => all.indexOf(name) === index);
   if (names.length === 0) return [];
   const [newest, ...others] = names;
+  if (hasOnlySpreadsheets) {
+    return names.slice(0, 4).map((name) => `What are the totals of the number columns in "${name}"?`);
+  }
   return [
     `What is "${newest}" about?`,
     `What are the key points in "${newest}"?`,
@@ -67,7 +82,7 @@ export function EmptyState({ isAdmin, isDemo, documents, chosenDocument, onAsk, 
   let text = "Every answer shows the sources it came from.";
   if (hasNoDocuments) {
     text = isAdmin
-      ? "Upload a PDF or Word file to start asking questions."
+      ? "Upload a PDF, Word, Excel or CSV file to start asking questions."
       : "No documents have been shared with you yet. Ask your admin to share one.";
   } else if (data !== null && questions.length === 0) {
     text = data.some((document) => document.status === "processing")

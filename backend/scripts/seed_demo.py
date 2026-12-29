@@ -1,8 +1,8 @@
 """Uploads the public demo's sample documents and syncs the Knowledge Base.
 
-They are the made-up Nimbus Robotics policies from eval/corpus, as PDFs. IDs are
-fixed, so re-running overwrites the same objects, and it writes only under the
-demo organization's prefix. Without --apply it only prints what it would do.
+They are the made-up Nimbus Robotics policies from eval/corpus, as PDFs, and the
+spreadsheets in eval/tables. IDs are fixed, so re-running overwrites the same
+objects, and it writes only under the demo organization's prefix. Without --apply it only prints what it would do.
 
 Run it from a checkout: the Docker image doesn't contain eval/corpus/*.md.
 
@@ -33,7 +33,9 @@ from app.models.context import DEMO_TENANT_ID  # noqa: E402
 from app.services.bedrock_kb_service import sync_knowledge_base  # noqa: E402
 from app.services.demo_service import VISITORS_ACCESS_ID  # noqa: E402
 from app.services.document_store import create_document  # noqa: E402
+from app.services.table_service import is_table_file  # noqa: E402
 
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _CSS = "body {font-family: sans-serif; font-size: 11pt} h1 {font-size: 18pt} h2 {font-size: 13pt}"
 
 
@@ -58,7 +60,10 @@ DOCUMENTS = [
     DemoDocument("data-retention.md", "Data Retention Policy.pdf"),
     # Visitors can't read this one, so asking about salaries shows the access check.
     DemoDocument("compensation-bands-confidential.md", "Compensation Bands (HR only).pdf", is_shared=False),
+    DemoDocument("robot-sales-2026.csv", "Robot Sales 2026.csv"),
+    DemoDocument("travel-expenses-2026.xlsx", "Travel Expenses 2026.xlsx"),
 ]
+TABLES_DIR = CORPUS_DIR.parent / "tables"
 
 
 def to_pdf(markdown: str) -> bytes:
@@ -85,6 +90,14 @@ def to_pdf(markdown: str) -> bytes:
     return output.getvalue()
 
 
+def file_contents(document: DemoDocument) -> tuple[bytes, str]:
+    """(contents, content type)"""
+    if is_table_file(document.filename):
+        content_type = "text/csv" if document.filename.endswith(".csv") else XLSX_TYPE
+        return (TABLES_DIR / document.source).read_bytes(), content_type
+    return to_pdf((CORPUS_DIR / document.source).read_text(encoding="utf-8")), "application/pdf"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--apply", action="store_true", help="Actually upload and sync")
@@ -94,7 +107,7 @@ def main() -> int:
         return 1
 
     for document in DOCUMENTS:
-        pdf = to_pdf((CORPUS_DIR / document.source).read_text(encoding="utf-8"))
+        contents, content_type = file_contents(document)
         print(
             f"{'upload' if args.apply else 'would upload'} s3://{settings.s3_bucket_name}/{DEMO_TENANT_ID}/"
             f"{document.document_id}/{document.filename} ({'visitors' if document.is_shared else 'not shared'})"
@@ -104,9 +117,9 @@ def main() -> int:
                 DEMO_TENANT_ID,
                 document.document_id,
                 document.filename,
-                pdf,
-                "application/pdf",
-                hashlib.sha256(pdf).hexdigest(),
+                contents,
+                content_type,
+                hashlib.sha256(contents).hexdigest(),
                 uploaded_by="demo-admin",
                 shared_with=[VISITORS_ACCESS_ID] if document.is_shared else [],
             )

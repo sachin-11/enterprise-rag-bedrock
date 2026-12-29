@@ -151,7 +151,8 @@ export default function UploadPage() {
       <div className="w-full max-w-2xl rounded-xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
         <h1 className="mb-1 text-xl font-semibold text-gray-900">Upload documents</h1>
         <p className="mb-6 text-sm text-gray-600">
-          PDF or Word (.docx), up to 20 MB each. Only admins can see a new document until you share it.
+          PDF, Word (.docx), Excel (.xlsx) or CSV, up to 20 MB each. Only admins can see a new document until you share
+          it.
         </p>
 
         <input
