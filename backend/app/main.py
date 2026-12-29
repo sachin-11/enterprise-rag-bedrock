@@ -1,10 +1,12 @@
+import asyncio
 import logging
 from contextvars import Token
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import anyio.to_thread
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langsmith.utils import LangSmithError
@@ -16,6 +18,7 @@ from app.api.chat import router as chat_router
 from app.api.channels import router as channels_router
 from app.api.conversations import router as conversations_router
 from app.api.documents import router as documents_router
+from app.api.drive import router as drive_router
 from app.api.groups import router as groups_router
 from app.api.health import router as health_router
 from app.api.mcp import router as mcp_router
@@ -30,8 +33,19 @@ from app.core.request_context import (
     reset_correlation_id,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
+from app.services import drive_sync_service, google_drive
 
 logger = logging.getLogger(__name__)
+
+
+async def _sync_drive_folders() -> None:
+    """Checks every minute which folders are due. Each server does; the database lets one take each folder."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await run_in_threadpool(drive_sync_service.sync_due_folders)
+        except Exception:
+            logger.exception("Checking for due Drive folders failed")
 
 
 @asynccontextmanager
@@ -58,7 +72,14 @@ async def _lifespan(app: FastAPI):
             "RATE_LIMIT_ENABLED is false — distributed API rate limiting is disabled. "
             "Enable it and configure REDIS_URL before production deployment."
         )
+    if drive_sync_service.is_enabled():
+        google_drive.account_email()  # a broken key should stop the deploy, not every sync
+    drive_sync = asyncio.create_task(_sync_drive_folders()) if drive_sync_service.is_enabled() else None
     yield
+    if drive_sync:
+        drive_sync.cancel()
+        with suppress(asyncio.CancelledError):
+            await drive_sync
 
 
 app = FastAPI(title="Enterprise RAG Bedrock API", lifespan=_lifespan)
@@ -114,6 +135,7 @@ app.include_router(channels_router)
 app.include_router(conversations_router)
 app.include_router(admin_router)
 app.include_router(eval_cases_router)
+app.include_router(drive_router)
 app.include_router(groups_router)
 app.include_router(tickets_router)
 app.include_router(mcp_router)

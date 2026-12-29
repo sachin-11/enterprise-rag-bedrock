@@ -142,6 +142,10 @@ class Settings(BaseModel):
     # Lets admins share documents with groups of members. Needs DATABASE_URL like tickets.
     # Turning it off again hides documents shared only with a group.
     groups_enabled: bool = os.getenv("GROUPS_ENABLED", "false").lower() == "true"
+    # The JSON key of a Google service account. Lets admins keep a Drive folder's files as
+    # documents. Needs DATABASE_URL and S3_VERSIONS_BUCKET_NAME; empty turns it off.
+    google_service_account_json: str = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "")
+    drive_sync_interval_minutes: int = int(os.getenv("DRIVE_SYNC_INTERVAL_MINUTES", "15"))
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

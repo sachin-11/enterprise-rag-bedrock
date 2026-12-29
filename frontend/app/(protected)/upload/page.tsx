@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../../context/AuthProvider";
+import { DriveFolders } from "./DriveFolders";
 import { ALLOWED_EXTENSIONS, fileHash, fileProblem, indexDocuments, uploadFile } from "../../lib/documents";
 
 const PARALLEL_UPLOADS = 3;
@@ -233,6 +234,7 @@ export default function UploadPage() {
           </>
         )}
       </div>
+      <DriveFolders />
     </main>
   );
 }
