@@ -1,0 +1,316 @@
+[
+  {
+    "id": "hard-01",
+    "category": "multi_hop",
+    "question": "List every rule that is measured in days before something happens: flights, desk booking, PTO requests and cancelling leave.",
+    "ground_truth_answer": "Flights: at least 14 days before departure. Desks: up to 14 days ahead. PTO requests: at least 10 business days in advance. Cancelling leave: up to 2 business days before it starts.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "booked at least 14 days before departure"
+      },
+      {
+        "doc": "hybrid-work.md",
+        "quote": "up to 14 days ahead"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "at least 10 business days in advance"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "up to 2 business days before it starts"
+      }
+    ]
+  },
+  {
+    "id": "hard-02",
+    "category": "multi_hop",
+    "question": "Which approvals are needed for a fully remote arrangement, for an expense report of $1,500, for working from another country, and for cancelling leave one day before it starts?",
+    "ground_truth_answer": "Fully remote: written approval from a Vice President. $1,500 expense report: the manager and the Finance Director. Another country: prior HR approval. Late leave cancellation: the manager's written approval.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "written approval from a Vice President"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "also require approval from the Finance Director"
+      },
+      {
+        "doc": "hybrid-work.md",
+        "quote": "with prior HR approval"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "need the manager's written approval"
+      }
+    ]
+  },
+  {
+    "id": "hard-03",
+    "category": "multi_hop",
+    "question": "Put these in order from shortest to longest: how long CCTV footage, robot telemetry, support tickets and employee records are kept, and the Atlas arm's warranty.",
+    "ground_truth_answer": "CCTV 90 days, robot telemetry 18 months, Atlas arm warranty 24 months, support tickets 3 years after closing, employee records 7 years after termination.",
+    "evidence": [
+      {
+        "doc": "data-retention.md",
+        "quote": "overwritten after 90 days"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "retained for 18 months"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "24-month warranty"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "3 years after the ticket is closed"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "7 years following termination"
+      }
+    ]
+  },
+  {
+    "id": "hard-04",
+    "category": "conflicting",
+    "question": "Compared with the 2024 rules, how much more can I claim for 4 hotel nights now, and does a 7-hour flight still qualify for business class?",
+    "ground_truth_answer": "$160 more: 4 x $220 = $880 now against 4 x $180 = $720 before. No: business class now needs a flight longer than 8 hours; in 2024 it was longer than 6 hours.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "up to $220 per night"
+      },
+      {
+        "doc": "travel-policy-2024.md",
+        "quote": "up to $180 per night"
+      },
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "longer than 8 hours"
+      },
+      {
+        "doc": "travel-policy-2024.md",
+        "quote": "longer than 6 hours"
+      }
+    ]
+  },
+  {
+    "id": "hard-05",
+    "category": "multi_hop",
+    "question": "My company laptop was stolen on a business trip. Whom do I tell and by when, how quickly would I get a loaner for a broken laptop, and may I copy my files to a USB stick instead?",
+    "ground_truth_answer": "Report the theft to it-security@nimbus.example within 4 hours. A loaner comes within 24 hours of a confirmed hardware failure. No, USB storage devices are prohibited on company laptops.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "it-security@nimbus.example within 4 hours"
+      },
+      {
+        "doc": "it-equipment.md",
+        "quote": "within 24 hours of a confirmed hardware failure"
+      },
+      {
+        "doc": "security-policy.md",
+        "quote": "USB storage devices are prohibited"
+      }
+    ]
+  },
+  {
+    "id": "hard-06",
+    "category": "multi_hop",
+    "question": "I'm a new hire in my second week. How many days must I be in the office, how many PTO days do I earn each month, and what must I do before I can read company email on my own phone?",
+    "ground_truth_answer": "4 office days per week during the first 30 days, 1.67 PTO days per month, and the phone must be enrolled in mobile device management.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "4 days per week during their first 30 days"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "1.67 days per month"
+      },
+      {
+        "doc": "it-equipment.md",
+        "quote": "enrolled in mobile device management"
+      }
+    ]
+  },
+  {
+    "id": "hard-07",
+    "category": "multi_hop",
+    "question": "What is the most I can be reimbursed for a 5-night business trip with 6 days of meals plus the full yearly home office limit, and who must approve it as one report?",
+    "ground_truth_answer": "$1,990: 5 x $220 = $1,100 for hotels, 6 x $65 = $390 for meals and $500 for home office. It is above $1,000, so the manager and the Finance Director must approve.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "up to $220 per night"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $65 per day"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $500 per calendar year"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "also require approval from the Finance Director"
+      }
+    ]
+  },
+  {
+    "id": "hard-08",
+    "category": "multi_hop",
+    "question": "The Atlas arm shows E-217 and its bearings must be replaced. How long do I let it cool, how long does the bearing supplier take, and does opening the joint housing affect the warranty?",
+    "ground_truth_answer": "Let it cool for 30 minutes. Brightline Bearings delivers in 6 weeks as standard. Yes, opening the joint housing voids the warranty.",
+    "evidence": [
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "let it cool for 30 minutes"
+      },
+      {
+        "doc": "vendor-notes.md",
+        "quote": "standard delivery time from Brightline Bearings is 6 weeks"
+      },
+      {
+        "doc": "atlas-arm-manual.md",
+        "quote": "Opening the joint housing voids the warranty"
+      }
+    ]
+  },
+  {
+    "id": "hard-09",
+    "category": "multi_hop",
+    "question": "I'm leaving the company. What happens to my unused PTO and sick days, and how long are my records kept afterwards, including if Legal issues a hold?",
+    "ground_truth_answer": "Unused PTO is paid out in the final paycheck, sick days are not. Records are kept 7 years after termination, and a legal hold suspends that deletion.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "paid out in the final paycheck"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "Unused sick days are not paid out"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "7 years following termination"
+      },
+      {
+        "doc": "data-retention.md",
+        "quote": "suspends all deletion schedules"
+      }
+    ]
+  },
+  {
+    "id": "hard-10",
+    "category": "multi_hop",
+    "question": "What response or reporting deadlines apply to a severity 1 incident, a severity 2 incident, a lost phone or laptop, and an expense report?",
+    "ground_truth_answer": "Severity 1: 15 minutes. Severity 2: 2 hours. Lost or stolen devices: 4 hours. Expense reports: 30 days from the purchase.",
+    "evidence": [
+      {
+        "doc": "security-policy.md",
+        "quote": "within 15 minutes"
+      },
+      {
+        "doc": "security-policy.md",
+        "quote": "within 2 hours"
+      },
+      {
+        "doc": "it-equipment.md",
+        "quote": "within 4 hours"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "within 30 days of the purchase"
+      }
+    ]
+  },
+  {
+    "id": "hard-11",
+    "category": "multi_hop",
+    "question": "Can I work from Spain for 25 working days this year, and during what hours must I be reachable while there?",
+    "ground_truth_answer": "No, not all 25: the limit is 20 working days per year, with prior HR approval. Core hours are 10:00 to 15:00 local time.",
+    "evidence": [
+      {
+        "doc": "hybrid-work.md",
+        "quote": "up to 20 working days per year"
+      },
+      {
+        "doc": "hybrid-work.md",
+        "quote": "10:00 to 15:00 local time"
+      }
+    ]
+  },
+  {
+    "id": "hard-12",
+    "category": "hinglish",
+    "question": "Business trip par hotel, khana aur $30 ka taxi: limit kitni hai, receipt kab chahiye, aur report kitne din mein deni hai?",
+    "ground_truth_answer": "Hotel $220 per night, meals $65 per day. Receipt is required for every expense over $25, so the $30 taxi needs one. Report within 30 days of the purchase. No specific taxi limit is given.",
+    "evidence": [
+      {
+        "doc": "travel-policy-2026.md",
+        "quote": "up to $220 per night"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "up to $65 per day"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "every expense over $25"
+      },
+      {
+        "doc": "expense-policy.md",
+        "quote": "within 30 days of the purchase"
+      }
+    ]
+  },
+  {
+    "id": "hard-13",
+    "category": "multi_hop",
+    "question": "If I carry over 5 PTO days, by when must I use them, and what is the latest I can request a single day off on March 31?",
+    "ground_truth_answer": "Carried-over days expire on March 31. The request must be submitted in PeopleHub at least 10 business days before.",
+    "evidence": [
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "expire on March 31"
+      },
+      {
+        "doc": "pto-and-leave.md",
+        "quote": "at least 10 business days in advance"
+      }
+    ]
+  },
+  {
+    "id": "hard-14",
+    "category": "multi_hop",
+    "question": "My VPN shows NR-4020 and I also got a suspicious email asking for my password. What do I do about each, and what are the password rules?",
+    "ground_truth_answer": "NR-4020 means the account is locked and the IT desk must unlock it. Forward the email to phishing@nimbus.example. Passwords need at least 14 characters, and multi-factor authentication is mandatory.",
+    "evidence": [
+      {
+        "doc": "it-equipment.md",
+        "quote": "must be unlocked by the IT desk"
+      },
+      {
+        "doc": "security-policy.md",
+        "quote": "phishing@nimbus.example"
+      },
+      {
+        "doc": "security-policy.md",
+        "quote": "at least 14 characters long"
+      }
+    ]
+  },
+  {
+    "id": "hard-15",
+    "category": "unanswerable",
+    "question": "What are the pet insurance benefit, the gym allowance and the dress code?",
+    "ground_truth_answer": "The documents do not cover any of these."
+  }
+]

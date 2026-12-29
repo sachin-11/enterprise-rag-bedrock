@@ -63,8 +63,10 @@ from app.evaluation.gate import gate_failures, load_thresholds  # noqa: E402
 from app.evaluation.metrics import mean  # noqa: E402
 
 # Tune settings on "dev" only. "holdout" exists to check a finished change, and
-# stops being evidence the moment something is tuned against it.
-QA_DATASETS = {"dev": "test_qa.json", "holdout": "holdout_qa.json"}
+# stops being evidence the moment something is tuned against it. "hard" needs
+# facts from several documents at once: run it with AGENTIC_SEARCH_ENABLED on and
+# off to see what the extra searches are worth.
+QA_DATASETS = {"dev": "test_qa.json", "holdout": "holdout_qa.json", "hard": "hard_qa.json"}
 RAGAS_COLUMNS = ["faithfulness", "answer_relevancy", "context_precision", "context_recall"]
 RETRIEVAL_COLUMNS = [
     "retrieved_recall",
@@ -283,6 +285,7 @@ def run_config(args: argparse.Namespace) -> dict[str, Any]:
         "rerank_top_n": RERANK_TOP_N,
         "min_relevance_score": MIN_RELEVANCE_SCORE,
         "hyde_enabled": settings.hyde_enabled,
+        "agentic_search_enabled": settings.agentic_search_enabled,
         "concurrency": args.concurrency,
     }
 

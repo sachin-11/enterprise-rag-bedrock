@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.run_eval import evaluate_router, has_failures, summarize_quality  # noqa: E402
 from scripts.seed_eval_corpus import object_key, sidecar  # noqa: E402
 
-ALL_QA_CASES = [*load_qa_cases(), *load_qa_cases(EVAL_DIR / "holdout_qa.json")]
+ALL_QA_CASES = [*load_qa_cases(), *load_qa_cases(EVAL_DIR / "holdout_qa.json"), *load_qa_cases(EVAL_DIR / "hard_qa.json")]
 MANIFEST = {doc.file: doc for doc in load_corpus_manifest()}
 
 

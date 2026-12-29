@@ -54,6 +54,10 @@ class Settings(BaseModel):
     # question. Off by default: on the eval set it lowered recall (0.96 vs 1.00)
     # and costs an extra LLM call per question.
     hyde_enabled: bool = os.getenv("HYDE_ENABLED", "false").lower() == "true"
+    # Lets a small model ask for more searches when the first one didn't find
+    # everything (app/services/agentic_search_service.py). Costs one extra LLM
+    # call per question, and more calls and searches for the hard ones.
+    agentic_search_enabled: bool = os.getenv("AGENTIC_SEARCH_ENABLED", "false").lower() == "true"
     bedrock_guardrail_id: str = os.getenv("BEDROCK_GUARDRAIL_ID", "")
     bedrock_guardrail_version: str = os.getenv("BEDROCK_GUARDRAIL_VERSION", "DRAFT")
     # "open" (default): an AWS error while screening lets the text through.

@@ -23,6 +23,7 @@ from app.models.orchestration import OrchestratorInput, RouteType
 from app.models.chat import NOT_FOUND_MESSAGE, ChatQueryRequest, FeedbackRequest, SourceCitation, is_not_found
 from app.models.user import MessageResponse
 from app.services import cache_service, error_watchdog_service, online_eval_service
+from app.services.agentic_search_service import search_further
 from app.services.bedrock_kb_service import BedrockKBError, KBRetrievalResult
 from app.services.conversation_repository import (
     append_message,
@@ -144,6 +145,24 @@ def _derive_title(query: str, max_chars: int = TITLE_MAX_CHARS) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
+def _rank(
+    query: str, retrieved: list[KBRetrievalResult], context: RequestContext, document_key: Optional[str]
+) -> tuple[list[KBRetrievalResult], bool]:
+    """The chunks worth showing the model, best first, and whether the reranker was skipped."""
+    reranked = rerank_candidates(query, retrieved, RERANK_TOP_N)
+    # A successful rerank returns re-scored copies; its fallback returns the originals.
+    rerank_skipped = any(chunk is original for chunk in reranked for original in retrieved)
+    reranked = filter_authorized_results(reranked, context)
+    # Drop anything the reranker itself scored as not actually relevant —
+    # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
+    # RETRIEVE_TOP_K's fused/KB score isn't comparable to Cohere's.
+    # In a document the user picked, "summarize this" scores low everywhere, and
+    # low scores don't mean the documents are missing something.
+    if document_key is None:
+        reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
+    return reranked, rerank_skipped
+
+
 @traceable(name="chat_query_pipeline", run_type="chain")
 async def _run_rag_pipeline(
     query: str,
@@ -177,7 +196,9 @@ async def _run_rag_pipeline(
                                                 or failed answer — those are
                                                 still worth being able to
                                                 downvote as false positives.
-      - ("status", str)                      — "searching", "ranking", then
+      - ("status", str)                      — "searching", "ranking",
+                                                "searching_more" (only with
+                                                agentic search), then
                                                 "writing", as each stage
                                                 starts, so the client can show
                                                 progress
@@ -305,19 +326,34 @@ async def _run_rag_pipeline(
         return
 
     yield "status", "ranking"
-    reranked = await run_in_threadpool(rerank_candidates, standalone_query, retrieved, RERANK_TOP_N)
-    # A successful rerank returns re-scored copies; its fallback returns the originals.
-    rerank_skipped = any(chunk is original for chunk in reranked for original in retrieved)
+    reranked, rerank_skipped = await run_in_threadpool(_rank, standalone_query, retrieved, context, document_key)
     if run is not None:
         run.extra.setdefault("metadata", {}).update({"rerank_skipped": rerank_skipped})
-    reranked = filter_authorized_results(reranked, context)
-    # Drop anything the reranker itself scored as not actually relevant —
-    # see MIN_RELEVANCE_SCORE above. Applied after rerank, not before, since
-    # RETRIEVE_TOP_K's fused/KB score isn't comparable to Cohere's.
-    # In a document the user picked, "summarize this" scores low everywhere, and
-    # low scores don't mean the documents are missing something.
-    if document_key is None:
-        reranked = [result for result in reranked if result.score >= MIN_RELEVANCE_SCORE]
+
+    if settings.agentic_search_enabled:
+        extra_retrieved: list[KBRetrievalResult] = []
+
+        def search_again(query: str) -> list[KBRetrievalResult]:
+            # Same access checks as the first search; the model supplies only the query.
+            results = retrieve_authorized_evidence(query, kb_id, context, RETRIEVE_TOP_K, document_key)
+            extra_retrieved.extend(results)
+            return _rank(query, results, context, document_key)[0]
+
+        extra_queries: list[str] = []
+        async for queries, found in search_further(standalone_query, reranked, search_again):
+            if found is None:  # these searches are starting
+                extra_queries += queries
+                yield "status", "searching_more"
+            else:
+                reranked = reranked + found
+        known_ids = {chunk.chunk_id for chunk in retrieved}
+        for chunk in extra_retrieved:
+            if chunk.chunk_id not in known_ids:
+                known_ids.add(chunk.chunk_id)
+                retrieved.append(chunk)
+        if run is not None:
+            run.extra.setdefault("metadata", {}).update({"extra_searches": len(extra_queries)})
+
     if on_evidence is not None:
         on_evidence(retrieved, reranked)
 

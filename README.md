@@ -156,6 +156,7 @@ to apply.
 | `COOKIE_SECURE` | `False` for local http dev; `True` once served over https |
 | `DYNAMODB_CONVERSATIONS_TABLE`, `DYNAMODB_MESSAGES_TABLE` | Per-user chat history (conversations are private; documents are shared per-org) |
 | `LLM_FALLBACK_PROVIDER` | Second provider (`openai`, `bedrock` or `anthropic`) that takes over when a call to `LLM_PROVIDER` fails. A streamed answer switches only before its first text. Off by default |
+| `AGENTIC_SEARCH_ENABLED` | Lets a small model ask for up to two more rounds of searches when the first one didn't find everything. Off by default: it adds an LLM call to every question. Compare with `run_eval.py --suite quality --dataset hard` on and off |
 | `TENANT_MONTHLY_TOKEN_BUDGET` | LLM tokens each organization may use per calendar month, counted in Redis; then questions get a 429 until the next month. `0` (default) means no limit |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
