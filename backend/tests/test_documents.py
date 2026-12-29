@@ -43,6 +43,7 @@ def _status(monkeypatch, kb_status):
         ("INDEXED", "ready"),
         ("PARTIALLY_INDEXED", "ready"),
         ("IN_PROGRESS", "processing"),
+        ("TEXT_INDEXED", "processing"),
         ("FAILED", "failed"),
         ("METADATA_UPDATE_FAILED", "failed"),
         ("IGNORED", "failed"),
