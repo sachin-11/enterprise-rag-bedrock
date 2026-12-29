@@ -12,6 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import get_current_run_tree, traceable
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
 from app.core.config import settings
@@ -37,10 +38,12 @@ from app.services.guardrail_service import check_content
 from app.services.injection_service import scan_for_injection
 from app.services.pii_service import redact_pii, split_releasable
 from app.services.orchestrator_service import plan_request
+from app.services.intent_router import is_new_ticket_request
 from app.services.query_service import MAX_HISTORY_TURNS, generate_hyde_passage, rewrite_query, summarize_history
 from app.services.retrieval_service import embed_text, rerank_candidates
 from app.services.retrieval.authorizer import filter_authorized_results
 from app.services.retrieval.gateway import retrieve_authorized_evidence
+from app.services.ticket_service import draft_ticket
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -502,7 +505,7 @@ async def chat_query(
         chat_history = [{"role": m.role, "content": m.content} for m in conversation.messages]
 
         # Working memory: rewrite_query only sees the last MAX_HISTORY_TURNS
-        # turns verbatim (query_service._format_history) — anything older is
+        # turns verbatim (query_service.format_history) — anything older is
         # preserved here as a running summary instead of being dropped
         # outright. Only re-summarizes once enough new turns have aged out
         # of that window since the last time this ran, not on every request.
@@ -559,8 +562,18 @@ async def chat_query(
 
         if plan.route is not RouteType.RAG:
             yield _sse({"type": "route", "route": plan.route.value})
-            yield _sse({"type": "token", "text": plan.response_text})
-            async for event in finish(plan.response_text, [], None):
+            reply, ticket_id = plan.response_text, None
+            if settings.tickets_enabled and is_new_ticket_request(payload.query):
+                try:
+                    reply, ticket_id = await run_in_threadpool(draft_ticket, context, payload.query, chat_history)
+                except SQLAlchemyError:
+                    logger.exception("Drafting a ticket failed (tenant=%s correlation=%s)", tenant_id, context.correlation_id)
+                    yield _sse({"type": "error", "detail": "The ticket couldn't be drafted. Please try again."})
+                    return
+            yield _sse({"type": "token", "text": reply})
+            if ticket_id:
+                yield _sse({"type": "ticket", "ticket_id": ticket_id})
+            async for event in finish(reply, [], None):
                 yield event
             return
 

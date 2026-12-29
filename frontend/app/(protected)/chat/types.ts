@@ -31,6 +31,8 @@ export interface Message {
   retryQuery?: string;
   /** No passage in the documents matched the question. */
   notFound?: boolean;
+  /** The ticket this reply drafted. */
+  ticketId?: string;
   upload?: UploadState;
   runId?: string;
   feedback?: "up" | "down";

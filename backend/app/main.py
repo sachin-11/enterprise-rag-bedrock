@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langsmith.utils import LangSmithError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
@@ -15,6 +16,7 @@ from app.api.channels import router as channels_router
 from app.api.conversations import router as conversations_router
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
+from app.api.tickets import router as tickets_router
 from app.core.config import settings
 from app.core.request_context import (
     CORRELATION_ID_HEADER,
@@ -85,8 +87,9 @@ app.add_middleware(RateLimitMiddleware)
 @app.exception_handler(LangSmithError)
 @app.exception_handler(ClientError)
 @app.exception_handler(BotoCoreError)
+@app.exception_handler(SQLAlchemyError)
 async def service_unavailable(request: Request, exc: Exception) -> JSONResponse:
-    """An AWS or LangSmith failure that no endpoint handled.
+    """An AWS, LangSmith or database failure that no endpoint handled.
 
     Left alone it would skip the CORS middleware, and the browser would report
     a network error instead of this message.
@@ -102,3 +105,4 @@ app.include_router(chat_router)
 app.include_router(channels_router)
 app.include_router(conversations_router)
 app.include_router(admin_router)
+app.include_router(tickets_router)

@@ -85,7 +85,7 @@ def _get_llm(temperature: float = 0.0):
     return get_chat_llm("fast", temperature=temperature)
 
 
-def _invoke_with_retry(messages: list[BaseMessage], *, temperature: float = 0.0) -> Optional[str]:
+def invoke_with_retry(messages: list[BaseMessage], *, temperature: float = 0.0) -> Optional[str]:
     llm = _get_llm(temperature=temperature)
     attempts = MAX_RETRIES + 1
     last_error: Optional[Exception] = None
@@ -109,7 +109,7 @@ def _format_turns(turns: list[dict]) -> str:
     return "\n".join(f"{turn.get('role', 'user')}: {turn.get('content', '')}" for turn in turns)
 
 
-def _format_history(chat_history: list[dict]) -> str:
+def format_history(chat_history: list[dict]) -> str:
     # *2 because append_message always writes a user turn immediately
     # followed by its assistant turn — this keeps each pair together instead
     # of splitting a turn's question from its own answer.
@@ -131,7 +131,7 @@ def rewrite_query(query: str, chat_history: list[dict], history_summary: str = "
     if not chat_history and not history_summary:
         return query
 
-    history_text = _format_history(chat_history)
+    history_text = format_history(chat_history)
     if history_summary:
         summary_block = f"Summary of earlier conversation:\n{history_summary}"
         history_text = f"{summary_block}\n\n{history_text}" if history_text else summary_block
@@ -143,7 +143,7 @@ def rewrite_query(query: str, chat_history: list[dict], history_summary: str = "
         HumanMessage(content=human_prompt),
     ]
 
-    rewritten = _invoke_with_retry(messages, temperature=0.0)
+    rewritten = invoke_with_retry(messages, temperature=0.0)
     return rewritten if rewritten else query
 
 
@@ -158,7 +158,7 @@ def generate_hyde_passage(query: str) -> Optional[str]:
         SystemMessage(content=_HYDE_SYSTEM_PROMPT),
         HumanMessage(content=query),
     ]
-    return _invoke_with_retry(messages, temperature=0.3)
+    return invoke_with_retry(messages, temperature=0.3)
 
 
 @traceable(name="summarize_history", run_type="chain")
@@ -182,5 +182,5 @@ def summarize_history(existing_summary: str, turns_to_fold: list[dict]) -> str:
         SystemMessage(content=_SUMMARIZE_SYSTEM_PROMPT),
         HumanMessage(content=human_prompt),
     ]
-    updated = _invoke_with_retry(messages, temperature=0.0)
+    updated = invoke_with_retry(messages, temperature=0.0)
     return updated if updated else existing_summary

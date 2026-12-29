@@ -8,11 +8,13 @@ import { ErrorsTab } from "./ErrorsTab";
 import { OverviewTab } from "./OverviewTab";
 import { QualityTab } from "./QualityTab";
 import { TeamTab } from "./TeamTab";
+import { TicketsTab } from "./TicketsTab";
 
 const TABS = [
   { id: "overview", label: "Overview", Content: OverviewTab },
   { id: "quality", label: "Quality", Content: QualityTab },
   { id: "errors", label: "Errors", Content: ErrorsTab },
+  { id: "tickets", label: "Tickets", Content: TicketsTab },
   { id: "team", label: "Team", Content: TeamTab },
 ] as const;
 

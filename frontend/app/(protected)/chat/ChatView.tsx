@@ -9,14 +9,16 @@ import { submitFeedback } from "../../lib/chat";
 import { ALLOWED_EXTENSIONS, fileProblem, indexDocument, uploadFile } from "../../lib/documents";
 import { useChatShell } from "./ChatShell";
 import { EmptyState } from "./EmptyState";
+import { TicketCard } from "./TicketCard";
 import type { Message, Source } from "./types";
 import { useDocuments } from "./useDocuments";
 
 interface StreamEvent {
-  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "token" | "error" | "done";
+  type: "conversation" | "run_id" | "status" | "sources" | "not_found" | "ticket" | "token" | "error" | "done";
   conversation_id?: string;
   run_id?: string;
   stage?: string;
+  ticket_id?: string;
   sources?: Source[];
   text?: string;
   detail?: string;
@@ -240,6 +242,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
       let runId: string | undefined;
       let newConversationId: string | null = null;
       let notFound = false;
+      let ticketId: string | undefined;
       let isDone = false;
       let notice: string | undefined;
 
@@ -269,6 +272,8 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
             sources = event.sources;
           } else if (event.type === "not_found") {
             notFound = true;
+          } else if (event.type === "ticket" && event.ticket_id) {
+            ticketId = event.ticket_id;
           } else if (event.type === "token" && event.text) {
             text += event.text;
             setStreamingMessage({ content: text, sources });
@@ -300,6 +305,7 @@ export function ChatView({ conversationId, initialMessages }: ChatViewProps) {
           notice,
           retryQuery: isDone ? undefined : query,
           notFound,
+          ticketId,
           runId,
         },
       ]);
@@ -644,6 +650,8 @@ function ChatBubble({
         ) : (
           message.content && <MarkdownContent content={message.content} />
         )}
+
+        {message.ticketId && <TicketCard ticketId={message.ticketId} />}
 
         {message.notFound && (
           <div className="mt-1 text-gray-500">

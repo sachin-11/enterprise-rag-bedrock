@@ -47,6 +47,8 @@ const ACTION_LABELS: Record<string, string> = {
   user_demoted: "removed a member's admin access",
   invite_generated: "invited someone",
   invite_cancelled: "cancelled an invite",
+  ticket_created: "created a ticket",
+  ticket_resolved: "resolved a ticket",
   copilot_retry: "retried a failed question with the assistant",
   copilot_notified: "had the assistant send an email",
   auto_retry_succeeded: "retried a failed question, and it worked",

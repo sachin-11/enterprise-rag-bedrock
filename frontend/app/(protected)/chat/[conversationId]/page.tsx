@@ -38,6 +38,7 @@ export default function ConversationPage() {
             sources: message.sources.length > 0 ? message.sources : undefined,
             runId: message.run_id,
             notFound: message.not_found,
+            ticketId: message.ticket_id ?? undefined,
           })),
         );
       })
