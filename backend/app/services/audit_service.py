@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 ACTION_DOCUMENT_UPLOADED = "document_uploaded"
 ACTION_DOCUMENT_DELETED = "document_deleted"
 ACTION_DOCUMENT_SHARED = "document_shared"
+ACTION_DOCUMENT_REPLACED = "document_replaced"
 ACTION_USER_SUSPENDED = "user_suspended"
 ACTION_USER_UNSUSPENDED = "user_unsuspended"
 ACTION_USER_PROMOTED = "user_promoted"

@@ -91,6 +91,12 @@ def build_policy(account_id: str, deny_prefixes: list[str]) -> dict:
             {"StringEquals": {"ses:FromAddress": settings.ses_sender_email}},
         ),
     ]
+    if settings.s3_versions_bucket_name:
+        versions = f"arn:aws:s3:::{settings.s3_versions_bucket_name}"
+        statements += [
+            allow("DocumentVersions", ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], f"{versions}/*/*/*"),
+            allow("ListOneDocumentsVersions", ["s3:ListBucket"], versions, {"StringLike": {"s3:prefix": "?*/?*/*"}}),
+        ]
     if deny_prefixes:
         statements += [
             {

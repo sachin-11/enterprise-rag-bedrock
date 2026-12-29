@@ -8,15 +8,18 @@ import { useToast } from "../../components/Toasts";
 import { useAuth } from "../../context/AuthProvider";
 import {
   deleteDocument,
-  listDocuments,
+  loadDocuments,
   syncKnowledgeBase,
   type DocumentStatus,
   type DocumentSummary,
 } from "../../lib/documents";
 import { formatDate } from "../../lib/format";
 import { SharePanel } from "./SharePanel";
+import { VersionsPanel } from "./VersionsPanel";
 
 const REFRESH_MS = 5000;
+
+type PanelName = "share" | "versions";
 
 export default function DocumentsPage() {
   const { user } = useAuth();
@@ -26,7 +29,8 @@ export default function DocumentsPage() {
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [canReplace, setCanReplace] = useState(false);
+  const [openPanel, setOpenPanel] = useState<{ documentId: string; name: PanelName } | null>(null);
   const [deleting, setDeleting] = useState<DocumentSummary | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -36,9 +40,10 @@ export default function DocumentsPage() {
   const load = useCallback(async () => {
     const requestId = ++latestRequestId.current;
     try {
-      const data = await listDocuments();
+      const data = await loadDocuments();
       if (latestRequestId.current !== requestId) return;
-      setDocuments(data);
+      setDocuments(data.documents);
+      setCanReplace(data.can_replace ?? false);
       setLoadError(null);
     } catch (error) {
       if (latestRequestId.current === requestId) setLoadError((error as Error).message);
@@ -80,6 +85,9 @@ export default function DocumentsPage() {
     // Chat can't use the document any more; the sync only clears what is left in the search index.
     void sync();
   };
+
+  const togglePanel = (documentId: string, name: PanelName) =>
+    setOpenPanel((open) => (open?.documentId === documentId && open.name === name ? null : { documentId, name }));
 
   const query = search.trim().toLowerCase();
   const shown = documents?.filter((d) => d.filename.toLowerCase().includes(query)) ?? [];
@@ -174,20 +182,33 @@ export default function DocumentsPage() {
                       document={doc}
                       isAdmin={isAdmin}
                       isSyncing={isSyncing}
-                      isSharing={sharingId === doc.document_id}
-                      onShare={() => setSharingId((id) => (id === doc.document_id ? null : doc.document_id))}
+                      canReplace={canReplace}
+                      openPanel={openPanel?.documentId === doc.document_id ? openPanel.name : null}
+                      onTogglePanel={(name) => togglePanel(doc.document_id, name)}
                       onDelete={() => setDeleting(doc)}
                       onRetry={() => void sync()}
                     />
-                    {sharingId === doc.document_id && (
+                    {openPanel?.documentId === doc.document_id && openPanel.name === "share" && (
                       <SharePanel
                         documentId={doc.document_id}
                         onSaved={() => {
-                          setSharingId(null);
+                          setOpenPanel(null);
                           showToast(`Sharing for “${doc.filename}” was saved.`);
                           void sync();
                         }}
-                        onClose={() => setSharingId(null)}
+                        onClose={() => setOpenPanel(null)}
+                      />
+                    )}
+                    {openPanel?.documentId === doc.document_id && openPanel.name === "versions" && (
+                      <VersionsPanel
+                        documentId={doc.document_id}
+                        onReplaced={(version) => {
+                          setOpenPanel(null);
+                          showToast(`“${doc.filename}” now has version ${version}.`);
+                          void load();
+                          void sync();
+                        }}
+                        onClose={() => setOpenPanel(null)}
                       />
                     )}
                   </li>
@@ -206,7 +227,7 @@ export default function DocumentsPage() {
           onConfirm={() => handleDelete(deleting)}
           onClose={() => setDeleting(null)}
         >
-          “{deleting.filename}” will be deleted for everyone in your workspace. New answers won&apos;t use it. This
+          “{deleting.filename}” {(deleting.version ?? 1) > 1 && "and its earlier versions "}will be deleted for everyone in your workspace. New answers won&apos;t use it. This
           can&apos;t be undone.
         </ConfirmDialog>
       )}
@@ -221,13 +242,23 @@ interface DocumentRowProps {
   document: DocumentSummary;
   isAdmin: boolean;
   isSyncing: boolean;
-  isSharing: boolean;
-  onShare: () => void;
+  canReplace: boolean;
+  openPanel: PanelName | null;
+  onTogglePanel: (name: PanelName) => void;
   onDelete: () => void;
   onRetry: () => void;
 }
 
-function DocumentRow({ document: doc, isAdmin, isSyncing, isSharing, onShare, onDelete, onRetry }: DocumentRowProps) {
+function DocumentRow({
+  document: doc,
+  isAdmin,
+  isSyncing,
+  canReplace,
+  openPanel,
+  onTogglePanel,
+  onDelete,
+  onRetry,
+}: DocumentRowProps) {
   // A running sync also picks up documents that failed before.
   const status = doc.status === "failed" && isSyncing ? "processing" : doc.status;
   const canAsk = status === "ready" || status === "uploaded";
@@ -243,6 +274,7 @@ function DocumentRow({ document: doc, isAdmin, isSyncing, isSharing, onShare, on
           <time dateTime={doc.upload_timestamp} title={new Date(doc.upload_timestamp).toLocaleString()}>
             {formatDate(doc.upload_timestamp)}
           </time>
+          {(doc.version ?? 1) > 1 && <span>Version {doc.version}</span>}
         </div>
         {status === "failed" && (
           <p className="mt-1 text-xs text-red-700">
@@ -270,13 +302,24 @@ function DocumentRow({ document: doc, isAdmin, isSyncing, isSharing, onShare, on
             )}
             <button
               type="button"
-              onClick={onShare}
-              aria-expanded={isSharing}
+              onClick={() => onTogglePanel("share")}
+              aria-expanded={openPanel === "share"}
               aria-label={`Share ${doc.filename}`}
               className={ROW_BUTTON}
             >
               Share
             </button>
+            {canReplace && (
+              <button
+                type="button"
+                onClick={() => onTogglePanel("versions")}
+                aria-expanded={openPanel === "versions"}
+                aria-label={`Versions of ${doc.filename}`}
+                className={ROW_BUTTON}
+              >
+                Versions
+              </button>
+            )}
             <button
               type="button"
               onClick={onDelete}

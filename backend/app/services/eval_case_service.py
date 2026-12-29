@@ -16,6 +16,7 @@ from app.evaluation.dataset import Identity, QACase, Turn
 from app.models.context import RequestContext, Role
 from app.models.eval_case import DownvotedAnswer, EvalCaseRequest, EvalCaseView
 from app.services import admin_service, audit_service
+from app.services.document_store import find_document_key
 from app.services.pii_service import redact_pii
 
 SAVED = "saved"
@@ -148,6 +149,13 @@ def _audit(context: RequestContext, action: str, run_id: str) -> None:
     )
 
 
+def _newest_key(tenant_id: str, document_key: str | None) -> str | None:
+    """The document may have been replaced since the question was asked, which changes its key."""
+    if document_key is None:
+        return None
+    return find_document_key(tenant_id, document_key.split("/")[1]) or document_key
+
+
 def load_feedback_cases(tenant_id: str) -> list[QACase]:
     """The saved cases for scripts/run_eval.py. Each runs as the person who asked, so with their access."""
     return [
@@ -158,7 +166,7 @@ def load_feedback_cases(tenant_id: str) -> list[QACase]:
             ground_truth_answer=row.expected_answer or NOT_IN_DOCUMENTS,
             history=[Turn(**turn) for turn in row.history],
             history_summary=row.history_summary,
-            document_key=row.document_key,
+            document_key=_newest_key(tenant_id, row.document_key),
             identity=Identity(tenant_id=tenant_id, user_id=row.asked_by, is_admin=row.asked_as_admin),
         )
         for row in _saved_rows(tenant_id)

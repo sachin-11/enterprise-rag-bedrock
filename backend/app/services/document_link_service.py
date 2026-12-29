@@ -74,12 +74,25 @@ def create_link(context: RequestContext, document_id: str, excerpt: str) -> Docu
     if key is None or not can_read_document(key, context):
         return None
 
+    url, is_pdf = _presigned_url(settings.s3_bucket_name, key)
+    page = _find_page_in_s3(key, excerpt) if is_pdf and excerpt else None
+    return DocumentLinkResponse(url=f"{url}#page={page}" if page else url, page=page, is_download=not is_pdf)
+
+
+def create_version_link(archive_key: str) -> DocumentLinkResponse:
+    """For an earlier version. The caller checks access: only admins may open one."""
+    url, is_pdf = _presigned_url(settings.s3_versions_bucket_name, archive_key)
+    return DocumentLinkResponse(url=url, page=None, is_download=not is_pdf)
+
+
+def _presigned_url(bucket: str, key: str) -> tuple[str, bool]:
+    """(link, whether the file is a PDF)"""
     filename = PurePosixPath(key).name
     is_pdf = filename.lower().endswith(".pdf")
     url = get_s3_link_client().generate_presigned_url(
         "get_object",
         Params={
-            "Bucket": settings.s3_bucket_name,
+            "Bucket": bucket,
             "Key": key,
             # Set here because the stored type is whatever the uploader's browser
             # sent: a file named .pdf must never open as a web page.
@@ -88,5 +101,4 @@ def create_link(context: RequestContext, document_id: str, excerpt: str) -> Docu
         },
         ExpiresIn=LINK_LIFETIME_SECONDS,
     )
-    page = _find_page_in_s3(key, excerpt) if is_pdf and excerpt else None
-    return DocumentLinkResponse(url=f"{url}#page={page}" if page else url, page=page, is_download=not is_pdf)
+    return url, is_pdf

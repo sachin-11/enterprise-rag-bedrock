@@ -14,6 +14,7 @@ export interface UploadResponse {
   s3_key: string;
   status: string;
   duplicate: boolean;
+  version: number;
 }
 
 /** Why the API would refuse this file, or null if it can be uploaded. */
@@ -31,13 +32,18 @@ export async function fileHash(file: File): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function uploadFile(file: File, onProgress: (percent: number) => void): Promise<UploadResponse> {
+/** Adds a document, or a new version of the one given. */
+export function uploadFile(
+  file: File,
+  onProgress: (percent: number) => void,
+  replacesDocumentId?: string,
+): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append("file", file);
 
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", UPLOAD_URL);
+    xhr.open("POST", replacesDocumentId ? `${LIST_URL}/${encodeURIComponent(replacesDocumentId)}/versions` : UPLOAD_URL);
     // XHR is used here (not apiFetch) for upload-progress events, so the
     // session cookie is sent via withCredentials rather than fetch's
     // credentials:"include". Unlike apiFetch, this does not retry on a 401
@@ -104,6 +110,7 @@ export interface DocumentSummary {
   filename: string;
   upload_timestamp: string;
   status: DocumentStatus;
+  version?: number;
 }
 
 const STATUS_CHECK_MS = 5000;
@@ -165,6 +172,11 @@ export async function indexDocument(documentId: string): Promise<void> {
 }
 
 export async function listDocuments(): Promise<DocumentSummary[]> {
+  return (await loadDocuments()).documents;
+}
+
+/** can_replace: whether this user can upload new versions. */
+export async function loadDocuments(): Promise<{ documents: DocumentSummary[]; can_replace?: boolean }> {
   const response = await apiFetch("/documents");
 
   if (!response.ok) {
@@ -178,9 +190,40 @@ export async function listDocuments(): Promise<DocumentSummary[]> {
     throw new Error(message);
   }
 
-  const body = (await response.json()) as { documents: DocumentSummary[] };
-  return body.documents;
+  return response.json();
 }
+
+export interface DocumentVersions {
+  current_version: number;
+  /** Newest first. */
+  earlier: { version: number; filename: string; replaced_at: string }[];
+}
+
+async function versionsRequest<T>(path: string, method: "GET" | "POST", fallback: string): Promise<T> {
+  const response = await apiFetch(`/documents/${path}`, { method });
+  if (response.ok) return response.json();
+  let message = `${fallback} (${response.status}).`;
+  try {
+    const body = await response.json();
+    if (typeof body?.detail === "string") message = body.detail;
+  } catch {
+    // keep the default message
+  }
+  throw new Error(message);
+}
+
+export const listVersions = (documentId: string) =>
+  versionsRequest<DocumentVersions>(`${documentId}/versions`, "GET", "Failed to load versions");
+
+/** Makes an earlier version the newest one again. */
+export const restoreVersion = (documentId: string, version: number) =>
+  versionsRequest<UploadResponse>(`${documentId}/versions/${version}/restore`, "POST", "Failed to restore the version");
+
+/** Opens an earlier version in a new tab. Call it directly from a click. */
+export const openVersion = (documentId: string, version: number) =>
+  openLink(() =>
+    versionsRequest(`${documentId}/versions/${version}/link`, "POST", "The version couldn't be opened"),
+  );
 
 export interface DocumentSharing {
   document_id: string;
@@ -247,11 +290,8 @@ export async function deleteDocument(documentId: string): Promise<void> {
 }
 
 /** Opens the original document in a new tab, at the page that contains `excerpt`. Call it directly from a click. */
-export async function openDocument(documentId: string, excerpt: string): Promise<void> {
-  // Opened before the request: browsers block a tab opened later than the click.
-  const tab = window.open("", "_blank");
-  if (tab) tab.opener = null;
-  try {
+export function openDocument(documentId: string, excerpt: string): Promise<void> {
+  return openLink(async () => {
     const response = await apiFetch(`/documents/${encodeURIComponent(documentId)}/link`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -267,7 +307,16 @@ export async function openDocument(documentId: string, excerpt: string): Promise
       }
       throw new Error(message);
     }
-    const link = (await response.json()) as { url: string; is_download: boolean };
+    return response.json();
+  });
+}
+
+async function openLink(request: () => Promise<{ url: string; is_download: boolean }>): Promise<void> {
+  // Opened before the request: browsers block a tab opened later than the click.
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const link = await request();
     if (link.is_download) {
       tab?.close();
       window.location.assign(link.url); // a download leaves this page as it is
