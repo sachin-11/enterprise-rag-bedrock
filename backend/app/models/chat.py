@@ -31,6 +31,8 @@ class SourceCitation(BaseModel):
     chunk_id: str
     doc_name: str
     excerpt: str
+    # Lets the user open the document. None in answers saved before this field existed.
+    document_id: Optional[str] = None
 
 
 class FeedbackRequest(BaseModel):

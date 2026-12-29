@@ -191,3 +191,39 @@ export async function deleteDocument(documentId: string): Promise<void> {
     throw new Error(message);
   }
 }
+
+/** Opens the original document in a new tab, at the page that contains `excerpt`. Call it directly from a click. */
+export async function openDocument(documentId: string, excerpt: string): Promise<void> {
+  // Opened before the request: browsers block a tab opened later than the click.
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const response = await apiFetch(`/documents/${encodeURIComponent(documentId)}/link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ excerpt }),
+    });
+    if (!response.ok) {
+      let message = `The document couldn't be opened (${response.status}).`;
+      try {
+        const body = await response.json();
+        if (typeof body?.detail === "string") message = body.detail;
+      } catch {
+        // keep the default message
+      }
+      throw new Error(message);
+    }
+    const link = (await response.json()) as { url: string; is_download: boolean };
+    if (link.is_download) {
+      tab?.close();
+      window.location.assign(link.url); // a download leaves this page as it is
+    } else if (tab) {
+      tab.location.replace(link.url);
+    } else {
+      throw new Error("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
+    }
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+}

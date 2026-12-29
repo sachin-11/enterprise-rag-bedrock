@@ -270,6 +270,7 @@ is enabled in chat yet, and write tools require the pending-action workflow.
 | `POST /documents/upload` | Upload a PDF/DOCX to S3 (admin only) |
 | `GET /documents` | List documents visible to the caller (all, for an admin; shared-with-me, for a member), with their indexing status |
 | `DELETE /documents/{id}` | Delete a document (admin only) |
+| `POST /documents/{id}/link` | A 5-minute link to the original file, for anyone who may read it. A PDF opens at the page that contains the cited `excerpt` |
 | `GET/PUT /documents/{id}/shares` | View/set exactly which members can access a document (admin only) |
 | `POST /documents/sync-kb` | Trigger a Bedrock KB ingestion job (chunk + embed + index); admin only |
 | `POST /documents/{id}/ingest` | Alternative path: index into the standalone OpenSearch pipeline |

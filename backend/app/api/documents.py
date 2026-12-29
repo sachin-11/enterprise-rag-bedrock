@@ -18,6 +18,8 @@ from app.core.dependencies import get_request_context, require_admin_context
 from app.models.context import RequestContext
 from app.models.document import (
     DocumentDeleteResponse,
+    DocumentLinkRequest,
+    DocumentLinkResponse,
     DocumentListResponse,
     DocumentMetadata,
     DocumentSharingResponse,
@@ -36,6 +38,7 @@ from app.services.bedrock_kb_service import (
     get_document_statuses,
     sync_knowledge_base,
 )
+from app.services.document_link_service import create_link
 from app.services.document_store import delete_document, find_document_key, get_document, save_document
 from app.services.ingestion_service import DocumentNotFoundError, ingest_document
 
@@ -546,3 +549,19 @@ async def sync_kb(
         raise _aws_failure("Indexing failed. Please try again.", current_user)
 
     return SyncKBResponse(status=result["status"])
+
+
+@router.post("/{document_id}/link", response_model=DocumentLinkResponse, status_code=status.HTTP_200_OK)
+async def create_document_link(
+    document_id: str,
+    payload: DocumentLinkRequest,
+    current_user: RequestContext = Depends(get_request_context),
+) -> DocumentLinkResponse:
+    """A short-lived link to the original file, for members and admins who may read it."""
+    try:
+        link = await run_in_threadpool(create_link, current_user, document_id, payload.excerpt)
+    except (BotoCoreError, ClientError) as exc:
+        raise _aws_failure("The document couldn't be opened. Please try again.", current_user) from exc
+    if link is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This document isn't available to you any more.")
+    return link

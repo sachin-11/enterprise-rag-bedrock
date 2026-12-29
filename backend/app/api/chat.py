@@ -42,7 +42,7 @@ from app.services.orchestrator_service import plan_request
 from app.services.intent_router import is_new_ticket_request
 from app.services.query_service import MAX_HISTORY_TURNS, generate_hyde_passage, rewrite_query, summarize_history
 from app.services.retrieval_service import embed_text, rerank_candidates
-from app.services.retrieval.authorizer import filter_authorized_results
+from app.services.retrieval.authorizer import filter_authorized_results, source_document_id
 from app.services.retrieval.gateway import retrieve_authorized_evidence
 from app.services.ticket_service import draft_ticket
 
@@ -358,7 +358,12 @@ async def _run_rag_pipeline(
         on_evidence(retrieved, reranked)
 
     sources = [
-        SourceCitation(chunk_id=result.chunk_id, doc_name=result.doc_name, excerpt=_excerpt(result.text))
+        SourceCitation(
+            chunk_id=result.chunk_id,
+            doc_name=result.doc_name,
+            excerpt=_excerpt(result.text),
+            document_id=source_document_id(result.s3_uri, context.tenant_id),
+        )
         for result in reranked
     ]
     # strong_source_count feeds the knowledge gaps panel

@@ -6,8 +6,9 @@ import json
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Protocol, TypeVar
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from app.core.aws_clients import S3_MAX_CONNECTIONS, get_s3_client
 from app.core.config import settings
@@ -83,6 +84,12 @@ def _sidecar_key(s3_uri: str, tenant_id: str) -> str | None:
     return f"{key}.metadata.json"
 
 
+def source_document_id(s3_uri: str, tenant_id: str) -> str | None:
+    """The ID in "{tenant_id}/{document_id}/{filename}", or None for any other location."""
+    sidecar_key = _sidecar_key(s3_uri, tenant_id)
+    return sidecar_key.split("/")[1] if sidecar_key else None
+
+
 def _current_acl(sidecar_key: str) -> dict:
     with _client_lock:  # boto3 clients are thread-safe to use, but not to create
         client = get_s3_client()
@@ -142,3 +149,16 @@ def filter_current_document_acl(results: list[ResultT], context: RequestContext)
             continue
         authorized.append(result)
     return authorized
+
+
+@dataclass
+class _WholeDocument:
+    chunk_id: str
+    s3_uri: str
+    metadata: dict = field(default_factory=dict)
+
+
+def can_read_document(document_key: str, context: RequestContext) -> bool:
+    """The check that chunks get, for a whole file. Unreadable or malformed metadata denies."""
+    document = _WholeDocument(chunk_id=document_key, s3_uri=f"s3://{settings.s3_bucket_name}/{quote(document_key)}")
+    return bool(filter_current_document_acl([document], context))

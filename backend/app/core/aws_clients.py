@@ -25,6 +25,17 @@ def get_s3_client():
 
 
 @lru_cache
+def get_s3_link_client():
+    # For links a browser opens. They must name the bucket's own region: S3 can
+    # answer the global address with a redirect, which breaks the signature.
+    return get_boto3_session().client(
+        "s3",
+        endpoint_url=f"https://s3.{settings.aws_region}.amazonaws.com",
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+    )
+
+
+@lru_cache
 def get_bedrock_agent_client():
     return get_boto3_session().client("bedrock-agent")
 
