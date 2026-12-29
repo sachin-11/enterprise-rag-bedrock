@@ -160,6 +160,7 @@ to apply.
 | `TENANT_MONTHLY_TOKEN_BUDGET` | LLM tokens each organization may use per calendar month, counted in Redis; then questions get a 429 until the next month. `0` (default) means no limit |
 | `WORKER_THREADS` | Blocking calls (AWS, rerank, query rewriting, database) one backend process can wait on at once; default `120`. See [Load test](#load-test) |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
+| `MCP_ENABLED` | Lets users connect AI tools to the documents they may read (see [MCP](#mcp-mcp)). Off by default: those tools receive document text. Needs `DATABASE_URL` and the migrations |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
 | `REDIS_URL`, `RATE_LIMIT_ENABLED`, `SEMANTIC_CACHE_BACKEND` | Shared Redis backend, distributed API rate limiting, and semantic-cache backend (`memory` or `redis`) |
@@ -306,6 +307,26 @@ Asking in chat ("create a ticket: my laptop won't start") saves a draft. Only it
 | `POST /tickets/{id}/confirm` | Creates the ticket. Safe to repeat: the ticket ID is the idempotency key |
 | `POST /tickets/{id}/cancel` | Discards a draft |
 | `GET /admin/tickets`, `POST /admin/tickets/{id}/resolve` | Org admins only |
+
+### MCP (`/mcp`)
+
+An [MCP](https://modelcontextprotocol.io) server, so AI tools can search the documents their user may read. The user creates a personal token under **Connect AI tools** in the account menu, then for example:
+
+```bash
+claude mcp add --transport http company-docs https://<api>/mcp --header "Authorization: Bearer <token>"
+```
+
+| Tool | What it does |
+|---|---|
+| `search_documents` | The best matching passages, through the same retrieval, access checks, rerank and redaction as the chat. No LLM call |
+| `list_documents` | Names of the documents the user may read |
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /mcp` | The MCP endpoint (Streamable HTTP, protocol 2025-06-18 and 2025-11-25). Accepts only personal tokens, never the session cookie |
+| `GET/POST /mcp/tokens`, `DELETE /mcp/tokens/{id}` | The caller's own tokens. A token is shown once, stored as a hash, and works for 90 days |
+
+The user's role and status are read from Cognito on every call, so suspending someone also stops their tokens. Tools that only support OAuth, such as connectors on claude.ai, can't use these tokens.
 
 ### Admin (`/admin`) — all endpoints require the caller to be an org admin
 

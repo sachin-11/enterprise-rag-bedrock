@@ -17,6 +17,7 @@ from app.api.channels import router as channels_router
 from app.api.conversations import router as conversations_router
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
+from app.api.mcp import router as mcp_router
 from app.api.tickets import router as tickets_router
 from app.core.config import settings
 from app.core.llm import check_fallback_settings
@@ -111,3 +112,4 @@ app.include_router(channels_router)
 app.include_router(conversations_router)
 app.include_router(admin_router)
 app.include_router(tickets_router)
+app.include_router(mcp_router)

@@ -44,6 +44,8 @@ ACTION_AUTO_INVESTIGATION_SKIPPED = "auto_investigation_skipped"
 ACTION_QUALITY_ALERT = "quality_alert"
 ACTION_TICKET_CREATED = "ticket_created"
 ACTION_TICKET_RESOLVED = "ticket_resolved"
+ACTION_API_TOKEN_CREATED = "api_token_created"
+ACTION_API_TOKEN_DELETED = "api_token_deleted"
 
 # Actor identity used for audit entries the error watchdog writes on its
 # own, with no human admin involved (app/services/error_watchdog_service.py).

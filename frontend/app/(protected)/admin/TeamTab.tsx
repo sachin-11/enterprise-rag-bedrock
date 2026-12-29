@@ -48,6 +48,8 @@ const ACTION_LABELS: Record<string, string> = {
   invite_generated: "invited someone",
   invite_cancelled: "cancelled an invite",
   ticket_created: "created a ticket",
+  api_token_created: "created an AI tool token",
+  api_token_deleted: "deleted an AI tool token",
   ticket_resolved: "resolved a ticket",
   copilot_retry: "retried a failed question with the assistant",
   copilot_notified: "had the assistant send an email",

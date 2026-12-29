@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthProvider";
@@ -77,6 +78,13 @@ export function AccountMenu({ user }: { user: AuthUser }) {
           </p>
         </div>
         <div className="p-1.5">
+          <Link
+            href="/connect"
+            onClick={() => setIsOpen(false)}
+            className="block rounded-md px-2.5 py-2 font-medium text-gray-700 hover:bg-gray-100"
+          >
+            Connect AI tools
+          </Link>
           <button
             type="button"
             onClick={() => void handleLogout()}
