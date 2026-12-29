@@ -18,6 +18,12 @@ class Settings(BaseModel):
     # "openai" (default, existing behavior), "bedrock" (Converse API) or
     # "anthropic" (Claude API directly).
     llm_provider: str = os.getenv("LLM_PROVIDER", "openai").lower()
+    # A second provider that takes over when a call to the first one fails.
+    # Blank: no fallback. It also receives the question and document text.
+    llm_fallback_provider: str = os.getenv("LLM_FALLBACK_PROVIDER", "").lower()
+    # LLM tokens (input + output) each organization may use per calendar month,
+    # counted in Redis. 0: no limit.
+    tenant_monthly_token_budget: int = int(os.getenv("TENANT_MONTHLY_TOKEN_BUDGET", "0"))
     # Inference profile IDs (e.g. "us.anthropic.claude-sonnet-...") or model
     # IDs enabled in the account's Bedrock model access.
     bedrock_fast_model_id: str = os.getenv("BEDROCK_FAST_MODEL_ID", "")

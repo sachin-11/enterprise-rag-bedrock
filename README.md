@@ -155,6 +155,8 @@ to apply.
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, `COGNITO_APP_CLIENT_SECRET`, `COGNITO_REGION` | Auth — every request's tenant/role comes from here, never a client header |
 | `COOKIE_SECURE` | `False` for local http dev; `True` once served over https |
 | `DYNAMODB_CONVERSATIONS_TABLE`, `DYNAMODB_MESSAGES_TABLE` | Per-user chat history (conversations are private; documents are shared per-org) |
+| `LLM_FALLBACK_PROVIDER` | Second provider (`openai`, `bedrock` or `anthropic`) that takes over when a call to `LLM_PROVIDER` fails. A streamed answer switches only before its first text. Off by default |
+| `TENANT_MONTHLY_TOKEN_BUDGET` | LLM tokens each organization may use per calendar month, counted in Redis; then questions get a 429 until the next month. `0` (default) means no limit |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |
@@ -286,6 +288,7 @@ Asking in chat ("create a ticket: my laptop won't start") saves a draft. Only it
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /admin/budget` | This month's LLM tokens used, the limit and the reset date |
 | `GET /admin/stats` | Org-wide query count, cost, p50/p95 latency, error rate |
 | `GET /admin/errors` | Recent failed queries, each linking to its LangSmith trace |
 | `POST /admin/errors/{run_id}/retry` | Re-run a failed query as a smoke test (never writes to anyone's chat history) |

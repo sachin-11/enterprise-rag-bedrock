@@ -165,6 +165,22 @@ export async function getOrgStats(days = 7): Promise<OrgStats> {
   return (await response.json()) as OrgStats;
 }
 
+export interface Budget {
+  /** LLM tokens per month; 0 means no budget is set. */
+  limit: number;
+  /** Null when it could not be read. */
+  used: number | null;
+  resets_on: string;
+}
+
+export async function getBudget(): Promise<Budget> {
+  const response = await apiFetch("/admin/budget");
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, `Failed to load the AI budget (${response.status}).`));
+  }
+  return (await response.json()) as Budget;
+}
+
 export async function getRecentErrors(limit = 20): Promise<ErrorRow[]> {
   const response = await apiFetch(`/admin/errors?limit=${limit}`);
   if (!response.ok) {

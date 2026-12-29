@@ -18,6 +18,7 @@ from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.api.tickets import router as tickets_router
 from app.core.config import settings
+from app.core.llm import check_fallback_settings
 from app.core.request_context import (
     CORRELATION_ID_HEADER,
     bind_correlation_id,
@@ -37,6 +38,7 @@ async def _lifespan(app: FastAPI):
     # docstring), so a production deploy that forgot to set this would run
     # with the INPUT/OUTPUT guardrail checks quietly doing nothing — loud at
     # startup, not silent, is the point here.
+    check_fallback_settings()
     if settings.guardrail_required and not settings.bedrock_guardrail_id:
         raise RuntimeError("GUARDRAIL_REQUIRED is true but BEDROCK_GUARDRAIL_ID is not set.")
     if not settings.bedrock_guardrail_id:

@@ -1,9 +1,11 @@
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.request_context import build_web_request_context
 from app.models.context import RequestContext
 from app.models.user import CurrentUser
+from app.services import budget_service
 from app.services.auth_service import AuthError, NoOrganizationError, verify_id_token
 from app.services.rate_limit_service import RateLimitBackendError, RateLimitScope, get_rate_limit_service
 
@@ -83,7 +85,32 @@ def get_request_context(
     return context
 
 
+async def _apply_budget(context: RequestContext) -> RequestContext:
+    # Only effective from an async dependency: a value bound in a sync one
+    # stays in its worker thread and never reaches the endpoint.
+    budget_service.bind_tenant(context.tenant_id)
+    budget = await run_in_threadpool(budget_service.get_status, context.tenant_id)
+    if budget.is_exhausted:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Your organization has used its AI budget for this month. "
+                f"It resets on {budget.resets_on.day} {budget.resets_on:%B}."
+            ),
+        )
+    return context
+
+
+async def get_llm_context(context: RequestContext = Depends(get_request_context)) -> RequestContext:
+    """For endpoints that call a chat model: enforces the budget and charges the organization."""
+    return await _apply_budget(context)
+
+
 def require_admin_context(context: RequestContext = Depends(get_request_context)) -> RequestContext:
     if not context.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
     return context
+
+
+async def require_admin_llm_context(context: RequestContext = Depends(require_admin_context)) -> RequestContext:
+    return await _apply_budget(context)
