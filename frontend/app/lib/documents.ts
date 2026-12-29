@@ -25,6 +25,12 @@ export function fileProblem(file: File): string | null {
   return null;
 }
 
+/** The same for two files with the same contents. */
+export async function fileHash(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function uploadFile(file: File, onProgress: (percent: number) => void): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
@@ -100,14 +106,37 @@ export interface DocumentSummary {
   status: DocumentStatus;
 }
 
-/** Makes an uploaded document searchable. Resolves when it is, which can take minutes. */
-export async function indexDocument(documentId: string): Promise<void> {
-  await syncKnowledgeBase();
-  // The job covers many files and can finish although this one failed.
-  const documents = await listDocuments().catch(() => []);
-  if (documents.find((document) => document.document_id === documentId)?.status === "failed") {
-    throw new Error("This file couldn't be read. It may be damaged, empty or password-protected.");
+/**
+ * Makes uploaded documents searchable with one indexing job, which can take minutes.
+ * Resolves to what went wrong, by document ID; the documents left out are searchable.
+ */
+export async function indexDocuments(documentIds: string[]): Promise<Map<string, string>> {
+  let jobProblem: string | null = null;
+  try {
+    await syncKnowledgeBase();
+  } catch (error) {
+    jobProblem = (error as Error).message;
   }
+  // Each file has its own result: the job can finish although one of them failed,
+  // and a job that ran out of time can still have finished some.
+  const documents = await listDocuments().catch(() => []);
+  const statuses = new Map(documents.map((document) => [document.document_id, document.status]));
+  const problems = new Map<string, string>();
+  for (const id of documentIds) {
+    const status = statuses.get(id);
+    if (status === "ready") continue;
+    if (jobProblem) problems.set(id, jobProblem);
+    else if (status === "failed") {
+      problems.set(id, "This file couldn't be read. It may be damaged, empty or password-protected.");
+    }
+  }
+  return problems;
+}
+
+/** Makes one uploaded document searchable. Resolves when it is. */
+export async function indexDocument(documentId: string): Promise<void> {
+  const problem = (await indexDocuments([documentId])).get(documentId);
+  if (problem) throw new Error(problem);
 }
 
 export async function listDocuments(): Promise<DocumentSummary[]> {
