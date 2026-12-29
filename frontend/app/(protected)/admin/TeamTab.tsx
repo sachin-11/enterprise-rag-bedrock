@@ -31,6 +31,7 @@ import {
   SMALL_BUTTON,
   useResource,
 } from "./ui";
+import { GroupsSection } from "./GroupsSection";
 
 const USAGE_DAYS = 7;
 const LOG_DAYS = 30;
@@ -52,6 +53,9 @@ const ACTION_LABELS: Record<string, string> = {
   api_token_created: "created an AI tool token",
   api_token_deleted: "deleted an AI tool token",
   ticket_resolved: "resolved a ticket",
+  group_created: "created a group",
+  group_updated: "changed a group",
+  group_deleted: "deleted a group",
   eval_case_saved: "saved a test case from feedback",
   eval_case_deleted: "deleted a test case from feedback",
   copilot_retry: "retried a failed question with the assistant",
@@ -114,6 +118,8 @@ export function TeamTab() {
           )}
         </Loaded>
       </Section>
+
+      <GroupsSection members={members.data} onChanged={log.reload} />
 
       <Section title="Activity" description={`Admin actions and automatic ones from the last ${LOG_DAYS} days.`}>
         <Loaded resource={log}>

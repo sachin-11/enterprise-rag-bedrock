@@ -229,6 +229,8 @@ export interface DocumentSharing {
   document_id: string;
   uploaded_by: string;
   shared_with: string[];
+  /** Missing from an older API. */
+  shared_with_groups?: string[];
 }
 
 export async function getDocumentShares(documentId: string): Promise<DocumentSharing> {
@@ -248,11 +250,16 @@ export async function getDocumentShares(documentId: string): Promise<DocumentSha
   return (await response.json()) as DocumentSharing;
 }
 
-export async function updateDocumentShares(documentId: string, userIds: string[]): Promise<DocumentSharing> {
+/** Leave out groupIds to keep the groups as they are. */
+export async function updateDocumentShares(
+  documentId: string,
+  userIds: string[],
+  groupIds?: string[],
+): Promise<DocumentSharing> {
   const response = await apiFetch(`/documents/${documentId}/shares`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_ids: userIds }),
+    body: JSON.stringify({ user_ids: userIds, group_ids: groupIds }),
   });
 
   if (!response.ok) {

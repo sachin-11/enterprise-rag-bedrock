@@ -9,7 +9,12 @@ from app.core.config import settings
 
 @lru_cache
 def get_engine():
-    return create_engine(settings.database_url, pool_pre_ping=True)
+    return create_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        # Searches read group memberships, so an unreachable database must fail quickly.
+        connect_args={"connect_timeout": 5},
+    )
 
 
 @lru_cache

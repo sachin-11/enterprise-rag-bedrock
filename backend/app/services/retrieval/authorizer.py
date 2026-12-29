@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote, urlsplit
 from app.core.aws_clients import S3_MAX_CONNECTIONS, get_s3_client
 from app.core.config import settings
 from app.models.context import RequestContext
+from app.services.group_service import access_ids
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +31,20 @@ class MetadataResult(Protocol):
 ResultT = TypeVar("ResultT", bound=MetadataResult)
 
 
+def _member_access(context: RequestContext) -> frozenset[str]:
+    """Admins don't need it: they may read every document in their tenant."""
+    return frozenset() if context.is_admin else access_ids(context)
+
+
 def filter_authorized_results(results: list[ResultT], context: RequestContext) -> list[ResultT]:
     """Discard chunks without verified tenant and document access metadata.
 
     Admins may read all documents in their tenant. Members may read only
-    documents they uploaded or documents explicitly shared with their user ID.
+    documents they uploaded or documents shared with them or one of their groups.
     Unknown or malformed metadata fails closed.
     """
     authorized: list[ResultT] = []
+    allowed = _member_access(context)
     for result in results:
         metadata = result.metadata
         reason: str | None = None
@@ -47,7 +54,7 @@ def filter_authorized_results(results: list[ResultT], context: RequestContext) -
             shared_with = metadata.get("shared_with", [])
             if not isinstance(shared_with, list) or not all(isinstance(user, str) for user in shared_with):
                 reason = "malformed_document_acl"
-            elif metadata.get("uploaded_by") != context.user_id and context.user_id not in shared_with:
+            elif metadata.get("uploaded_by") != context.user_id and allowed.isdisjoint(shared_with):
                 reason = "document_access_denied"
         if reason:
             logger.warning(
@@ -120,6 +127,7 @@ def _read_acl(sidecar_key: str, context: RequestContext) -> dict | None:
 def filter_current_document_acl(results: list[ResultT], context: RequestContext) -> list[ResultT]:
     """Recheck S3 source metadata so a revoked share takes effect before KB sync."""
     authorized: list[ResultT] = []
+    allowed = _member_access(context)
     sidecar_keys = [_sidecar_key(result.s3_uri, context.tenant_id) for result in results]
     unique_keys = list(dict.fromkeys(key for key in sidecar_keys if key is not None))
     acl_by_key = dict(zip(unique_keys, _acl_reads.map(lambda key: _read_acl(key, context), unique_keys)))
@@ -135,7 +143,7 @@ def filter_current_document_acl(results: list[ResultT], context: RequestContext)
                 shared_with = acl.get("shared_with")
                 if not isinstance(shared_with, list) or not all(isinstance(user, str) for user in shared_with):
                     reason = "malformed_current_acl"
-                elif acl.get("uploaded_by") != context.user_id and context.user_id not in shared_with:
+                elif acl.get("uploaded_by") != context.user_id and allowed.isdisjoint(shared_with):
                     reason = "current_document_access_denied"
         if reason:
             logger.warning(

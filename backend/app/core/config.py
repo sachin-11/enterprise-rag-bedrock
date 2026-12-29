@@ -139,6 +139,9 @@ class Settings(BaseModel):
     # Lets admins turn downvoted answers into test cases for scripts/run_eval.py.
     # Needs DATABASE_URL like tickets.
     feedback_cases_enabled: bool = os.getenv("FEEDBACK_CASES_ENABLED", "false").lower() == "true"
+    # Lets admins share documents with groups of members. Needs DATABASE_URL like tickets.
+    # Turning it off again hides documents shared only with a group.
+    groups_enabled: bool = os.getenv("GROUPS_ENABLED", "false").lower() == "true"
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

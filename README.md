@@ -42,9 +42,11 @@ The org's founder is also added to a second, parallel group, `{org_slug}-admins`
 Every uploaded file gets a `.metadata.json` sidecar (`tenant_id`, `uploaded_by`, optionally `shared_with`) that Bedrock KB attaches to every chunk it indexes. `retrieve_from_kb` builds a metadata filter accordingly:
 
 - **Admin**: `tenant_id == org` — sees everything in their org, full stop.
-- **Member**: `tenant_id == org AND (uploaded_by == me OR shared_with contains me)` — sees only documents explicitly shared with them.
+- **Member**: `tenant_id == org AND (uploaded_by == me OR shared_with contains me or one of my groups)` — sees only documents shared with them.
 
 A missing/absent metadata attribute simply fails to match, which is the fail-safe direction (under-retrieval, never cross-tenant or cross-permission leakage). One sharp edge worth knowing if you touch this code: **Bedrock KB rejects a `STRING_LIST` metadata attribute whose value is an empty list** (fails ingestion for the *entire* document, not just that field) — so "shared with no one" is represented by omitting the `shared_with` key entirely, never writing `[]`.
+
+With `GROUPS_ENABLED`, admins make groups such as "HR" on the Team tab and share documents with them. `shared_with` holds the group's ID next to user IDs, and who is in the group is read from PostgreSQL on every search. So adding or removing a member takes effect at once, with no re-indexing. If the database can't be read, a member keeps only their own and directly shared documents. A member can be in at most 8 groups, because Bedrock allows 10 conditions in one `orAll`.
 
 ### Org invites
 
@@ -162,6 +164,7 @@ to apply.
 | `WORKER_THREADS` | Blocking calls (AWS, rerank, query rewriting, database) one backend process can wait on at once; default `120`. See [Load test](#load-test) |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `FEEDBACK_CASES_ENABLED` | Lets admins turn thumbs-down answers into [test cases](#test-cases-from-feedback). Off by default. Needs `DATABASE_URL`, the migrations and LangSmith |
+| `GROUPS_ENABLED` | Lets admins share documents with [groups of members](#retrieval-isolation-tenant--per-document-sharing). Off by default. Needs `DATABASE_URL` and the migrations. Turning it off hides documents shared only with a group |
 | `MCP_ENABLED` | Lets users connect AI tools to the documents they may read (see [MCP](#mcp-mcp)). Off by default: those tools receive document text. Needs `DATABASE_URL` and the migrations |
 | `DATABASE_URL`, `CONVERSATION_STORE_BACKEND` | PostgreSQL connection and explicit conversation repository selection; defaults to `dynamodb` during migration |
 | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | LangSmith tracing — blank/`false` makes every `@traceable` call a no-op |

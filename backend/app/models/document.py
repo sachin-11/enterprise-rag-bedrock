@@ -73,7 +73,9 @@ class DocumentSharingResponse(BaseModel):
     document_id: str
     uploaded_by: str
     shared_with: list[str]
+    shared_with_groups: list[str] = []
 
 
 class UpdateSharingRequest(BaseModel):
     user_ids: list[str]
+    group_ids: list[str] | None = None  # None leaves the groups as they are

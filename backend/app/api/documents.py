@@ -31,7 +31,7 @@ from app.models.document import (
     UpdateSharingRequest,
 )
 from app.models.kb_sync import SyncKBResponse
-from app.services import audit_service, auth_service, cache_service, document_version_service
+from app.services import audit_service, auth_service, cache_service, document_version_service, group_service
 from app.services.bedrock_kb_service import (
     SHARED_WITH_METADATA_KEY,
     TENANT_ID_METADATA_KEY,
@@ -155,9 +155,9 @@ def _get_document_sharing(s3_key: str) -> dict:
     return {"uploaded_by": uploaded_by, "shared_with": shared_with}
 
 
-def _set_document_sharing(s3_key: str, user_ids: list[str]) -> dict:
-    """Rewrites a document's shared_with list in its sidecar. Callers must
-    trigger a background KB resync afterward — Bedrock KB only re-reads
+def _set_document_sharing(s3_key: str, access_ids: list[str]) -> dict:
+    """Rewrites a document's shared_with list (user and group IDs) in its
+    sidecar. Callers must trigger a background KB resync afterward — Bedrock KB only re-reads
     sidecar metadata during an ingestion job, not live.
     """
     s3_client = get_s3_client()
@@ -166,9 +166,9 @@ def _set_document_sharing(s3_key: str, user_ids: list[str]) -> dict:
     body = json.loads(obj["Body"].read())
     attrs = body.setdefault("metadataAttributes", {})
     uploaded_by = attrs.get(UPLOADED_BY_METADATA_KEY, {}).get("value", {}).get("stringValue", "")
-    if user_ids:
+    if access_ids:
         attrs[SHARED_WITH_METADATA_KEY] = {
-            "value": {"type": "STRING_LIST", "stringListValue": user_ids},
+            "value": {"type": "STRING_LIST", "stringListValue": access_ids},
             "includeForEmbedding": False,
         }
     else:
@@ -183,19 +183,34 @@ def _set_document_sharing(s3_key: str, user_ids: list[str]) -> dict:
         Body=json.dumps(body),
         ContentType="application/json",
     )
-    return {"uploaded_by": uploaded_by, "shared_with": user_ids}
+    return {"uploaded_by": uploaded_by, "shared_with": access_ids}
 
 
-def _filter_files_for_member(user_id: str, files: list[dict]) -> list[dict]:
-    """Non-admins only see documents they uploaded or that were explicitly
-    shared with them — reads every file's sidecar once per request, which is
-    fine at this app's current scale (same class of tradeoff as the existing
+def _sharing_response(document_id: str, sharing: dict, group_ids: set[str]) -> DocumentSharingResponse:
+    """group_ids: the organization's groups. Deleted ones stay in the sidecar, but give no access."""
+    return DocumentSharingResponse(
+        document_id=document_id,
+        uploaded_by=sharing["uploaded_by"],
+        shared_with=[i for i in sharing["shared_with"] if not i.startswith(group_service.GROUP_ID_PREFIX)],
+        shared_with_groups=[i for i in sharing["shared_with"] if i in group_ids],
+    )
+
+
+def _group_ids(tenant_id: str) -> set[str]:
+    return {group.group_id for group in group_service.list_groups(tenant_id)}
+
+
+def _filter_files_for_member(context: RequestContext, files: list[dict]) -> list[dict]:
+    """Non-admins only see documents they uploaded or that were shared with
+    them or one of their groups — reads every file's sidecar once per
+    request, which is fine at this app's current scale (same class of tradeoff as the existing
     O(n) head_object loop in _find_duplicate_by_hash above).
     """
+    allowed = group_service.access_ids(context)
     visible = []
     for obj in files:
         sharing = _get_document_sharing(obj["Key"])
-        if sharing["uploaded_by"] == user_id or user_id in sharing["shared_with"]:
+        if sharing["uploaded_by"] == context.user_id or not allowed.isdisjoint(sharing["shared_with"]):
             visible.append(obj)
     return visible
 
@@ -344,7 +359,7 @@ async def list_documents_endpoint(current_user: RequestContext = Depends(get_req
         files = _list_tenant_files(tenant_id)
         if current_user.is_admin:
             return files  # admins see every document in their org, unfiltered
-        return _filter_files_for_member(current_user.user_id, files)
+        return _filter_files_for_member(current_user, files)
 
     try:
         files, statuses = await asyncio.gather(
@@ -583,9 +598,7 @@ async def get_document_shares(
     except (BotoCoreError, ClientError) as exc:
         raise _aws_failure("Sharing couldn't be loaded. Please try again.", current_user) from exc
 
-    return DocumentSharingResponse(
-        document_id=document_id, uploaded_by=sharing["uploaded_by"], shared_with=sharing["shared_with"]
-    )
+    return _sharing_response(document_id, sharing, await run_in_threadpool(_group_ids, tenant_id))
 
 
 @router.put(
@@ -618,11 +631,23 @@ async def update_document_shares(
             detail=f"Unknown user id(s) for this organization: {', '.join(unknown)}",
         )
 
+    known_groups = await run_in_threadpool(_group_ids, tenant_id)
+    if not known_groups.issuperset(payload.group_ids or []):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "One of these groups doesn't exist any more. Reload the page.")
+
+    def save() -> dict:
+        group_ids = payload.group_ids
+        if group_ids is None:
+            current = _get_document_sharing(s3_key)["shared_with"]
+            group_ids = [i for i in current if i.startswith(group_service.GROUP_ID_PREFIX)]
+        return _set_document_sharing(s3_key, [*payload.user_ids, *group_ids])
+
     try:
-        sharing = await run_in_threadpool(_set_document_sharing, s3_key, payload.user_ids)
+        sharing = await run_in_threadpool(save)
     except (BotoCoreError, ClientError) as exc:
         raise _aws_failure("Sharing couldn't be saved. Please try again.", current_user) from exc
 
+    response = _sharing_response(document_id, sharing, known_groups)
     parsed = _parse_document_id_and_filename(tenant_id, s3_key)
     await run_in_threadpool(
         audit_service.log_event,
@@ -631,13 +656,12 @@ async def update_document_shares(
         current_user.email,
         audit_service.ACTION_DOCUMENT_SHARED,
         parsed[1] if parsed else document_id,
-        f"shared with {len(payload.user_ids)} member(s)",
+        f"shared with {len(response.shared_with)} member(s)"
+        + (f" and {len(response.shared_with_groups)} group(s)" if response.shared_with_groups else ""),
     )
     cache_service.invalidate_tenant(tenant_id)
 
-    return DocumentSharingResponse(
-        document_id=document_id, uploaded_by=sharing["uploaded_by"], shared_with=sharing["shared_with"]
-    )
+    return response
 
 
 @router.post(
