@@ -40,8 +40,10 @@ def get_correlation_id() -> str | None:
     return _correlation_id.get()
 
 
-def build_web_request_context(request: Request, user: CurrentUser) -> RequestContext:
-    """Build context from verified Cognito identity plus server request state.
+def build_web_request_context(
+    request: Request, user: CurrentUser, channel: ChannelType = ChannelType.WEB
+) -> RequestContext:
+    """Build context from verified identity plus server request state.
 
     Tenant and role are copied exclusively from ``CurrentUser``, which is
     produced by token verification. Body, query and identity-like headers are
@@ -54,7 +56,7 @@ def build_web_request_context(request: Request, user: CurrentUser) -> RequestCon
         email=user.email,
         tenant_id=user.tenant_id,
         role=Role.ADMIN if user.is_admin else Role.MEMBER,
-        channel=ChannelType.WEB,
+        channel=channel,
         correlation=CorrelationMetadata(correlation_id=correlation_id),
     )
 

@@ -130,6 +130,9 @@ class Settings(BaseModel):
     # Lets the chat draft support tickets that the user confirms. Needs DATABASE_URL
     # with the migrations applied (alembic upgrade head).
     tickets_enabled: bool = os.getenv("TICKETS_ENABLED", "false").lower() == "true"
+    # Lets users connect AI tools to the documents they may read, with a personal token
+    # (app/api/mcp.py). Those tools receive document text. Needs DATABASE_URL like tickets.
+    mcp_enabled: bool = os.getenv("MCP_ENABLED", "false").lower() == "true"
     semantic_cache_backend: str = os.getenv("SEMANTIC_CACHE_BACKEND", "memory").lower()
 
 

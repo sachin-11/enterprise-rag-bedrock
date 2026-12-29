@@ -52,13 +52,7 @@ def require_admin(current_user: CurrentUser = Depends(get_current_user)) -> Curr
     return current_user
 
 
-def get_request_context(
-    request: Request,
-    current_user: CurrentUser = Depends(get_current_user),
-) -> RequestContext:
-    """Return the channel-neutral context derived from verified identity."""
-
-    context = build_web_request_context(request, current_user)
+def enforce_rate_limit(context: RequestContext) -> None:
     if settings.rate_limit_enabled:
         try:
             decision = get_rate_limit_service().check(
@@ -82,6 +76,16 @@ def get_request_context(
                 detail="Request rate limit exceeded.",
                 headers={"Retry-After": str(decision.retry_after_seconds)},
             )
+
+
+def get_request_context(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> RequestContext:
+    """Return the channel-neutral context derived from verified identity."""
+
+    context = build_web_request_context(request, current_user)
+    enforce_rate_limit(context)
     return context
 
 

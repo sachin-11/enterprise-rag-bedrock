@@ -9,6 +9,7 @@ class ChannelType(StrEnum):
     WEB = "web"
     SLACK = "slack"
     TEAMS = "teams"
+    MCP = "mcp"
 
 
 class Role(StrEnum):
