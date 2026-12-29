@@ -28,6 +28,7 @@ interface StreamEvent {
 const STAGE_LABELS: Record<string, string> = {
   searching: "Searching your documents…",
   ranking: "Picking the most relevant parts…",
+  searching_more: "Looking for the missing details…",
   writing: "Writing the answer…",
 };
 

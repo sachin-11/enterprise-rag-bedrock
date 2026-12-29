@@ -87,6 +87,7 @@ async def evaluate_qa_case(case: QACase, kb_id: str, judge: BaseChatModel | None
         "question": case.question,
         "reference": case.ground_truth_answer,
         "answer": run.answer,
+        "context_count": len(run.final),
         "contexts": [chunk.text for chunk in run.final],
         "error": run.error,
         "route": run.route.value,
@@ -98,11 +99,12 @@ async def evaluate_qa_case(case: QACase, kb_id: str, judge: BaseChatModel | None
         return row
 
     if case.answerable:
-        before = score_retrieval(run.retrieved, case.evidence, RETRIEVE_TOP_K)
+        # Agentic search can return more than one search's worth of chunks.
+        before = score_retrieval(run.retrieved, case.evidence, max(RETRIEVE_TOP_K, len(run.retrieved)))
         # Same cut-off on both sides, so the difference is the reranker's ordering
         # plus the relevance threshold and nothing else.
         before_top_n = score_retrieval(run.retrieved, case.evidence, RERANK_TOP_N)
-        after = score_retrieval(run.final, case.evidence, RERANK_TOP_N)
+        after = score_retrieval(run.final, case.evidence, max(RERANK_TOP_N, len(run.final)))
         row |= {
             "retrieved_recall": before.recall,
             "pre_rerank_recall": before_top_n.recall,
