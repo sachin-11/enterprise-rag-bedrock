@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -371,7 +372,10 @@ def test_weak_evidence_is_tagged_as_a_gap_and_not_cached(monkeypatch, score, str
 
 def test_knowledge_gaps_use_strong_sources_and_fall_back_for_older_runs(monkeypatch):
     def run(query, **metadata):
-        return SimpleNamespace(extra={"metadata": metadata}, inputs={"query": query}, start_time=None)
+        return SimpleNamespace(
+            id=query, extra={"metadata": metadata}, inputs={"query": query}, feedback_stats=None,
+            start_time=datetime.now(timezone.utc), end_time=None, status="success", total_cost=None,
+        )
 
     runs = [
         run("weak matches only", source_count=4, strong_source_count=0),
@@ -382,9 +386,6 @@ def test_knowledge_gaps_use_strong_sources_and_fall_back_for_older_runs(monkeypa
     ]
     monkeypatch.setattr(
         admin_service, "_langsmith_client", lambda: SimpleNamespace(list_runs=lambda **kwargs: iter(runs))
-    )
-    monkeypatch.setattr(
-        admin_service, "KnowledgeGapRow", lambda **kwargs: SimpleNamespace(**kwargs)
     )
 
     gaps = {gap.query for gap in admin_service.get_knowledge_gaps("tenant-a")}

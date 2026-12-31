@@ -208,6 +208,7 @@ to apply.
 | `WORKER_THREADS` | Blocking calls (AWS, rerank, query rewriting, database) one backend process can wait on at once; default `120`. See [Load test](#load-test) |
 | `TICKETS_ENABLED` | Lets the chat draft support tickets that the user confirms. Off by default. Needs `DATABASE_URL`, and `alembic upgrade head` run once in `backend/` |
 | `FEEDBACK_CASES_ENABLED` | Lets admins turn thumbs-down answers into [test cases](#test-cases-from-feedback). Off by default. Needs `DATABASE_URL`, the migrations and LangSmith |
+| `RUN_HISTORY_ENABLED` | `true` copies run data from LangSmith to PostgreSQL every few minutes, so the admin page opens fast. Stores questions the documents had no answer to, for 90 days. Run `alembic upgrade head` first |
 | `GROUPS_ENABLED` | Lets admins share documents with [groups of members](#retrieval-isolation-tenant--per-document-sharing). Off by default. Needs `DATABASE_URL` and the migrations. Turning it off hides documents shared only with a group |
 | `DEMO_ENABLED` | Shows a [Try the demo](#public-demo) button that needs no account. Off by default. Needs `REDIS_URL` and the sample documents |
 | `DEMO_QUESTIONS_PER_VISITOR`, `DEMO_QUESTIONS_PER_IP`, `DEMO_QUESTIONS_PER_DAY`, `DEMO_MONTHLY_TOKEN_BUDGET` | Demo limits: questions per 24 hours for one session (10), one IP address (20) and all visitors (100), and LLM tokens per month for all visitors (1,000,000). `0` turns a limit off |

@@ -1,8 +1,9 @@
 """Org-scoped diagnostics for the per-organization admin dashboard.
 
 Reads come from LangSmith (cost/latency/error data — see app/api/chat.py's
-metadata tagging on every chat_query_pipeline run), never from a separate
-store of our own; this module just queries and aggregates. Org-membership
+metadata tagging on every chat_query_pipeline run). LangSmith is slow and
+limits how often it can be asked, so they go through run_history_service's
+copy in Postgres when it is on, and through admin_cache otherwise. Org-membership
 actions (list/suspend/unsuspend) live in auth_service.py since they're
 Cognito operations, not LangSmith ones — this module doesn't duplicate them.
 """
@@ -12,18 +13,24 @@ from __future__ import annotations
 import bisect
 import json
 import statistics
+import threading
+import time
 import uuid
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from itertools import islice
+from typing import Any, TypeVar
 
 from langsmith import Client
 from langsmith.schemas import Feedback
+from urllib3.util import Retry
 
 from app.core.config import settings
+from app.core.timing import TimedSession
+from app.db.models.run_history import RunRecord
 from app.models.admin import (
     ErrorRow,
     FeedbackTrendPoint,
@@ -35,11 +42,12 @@ from app.models.admin import (
     WatchdogStatsResponse,
 )
 from app.models.eval_case import DownvotedAnswer
-from app.services import audit_service
-from app.services.online_eval_service import GROUNDED_KEY, ANSWERED_KEY, RELEVANT_KEY, SAMPLED_TAG
+from app.services import admin_cache, audit_service, run_history_service
+from app.services.online_eval_service import GROUNDED_KEY, ANSWERED_KEY, RELEVANT_KEY
 from app.services.feedback_service import FEEDBACK_KEY
+from app.services.run_history_service import LANGSMITH_PAGE_SIZE, PIPELINE_RUN_NAME, RUN_FIELDS
 
-PIPELINE_RUN_NAME = "chat_query_pipeline"
+T = TypeVar("T")
 LANGSMITH_APP_BASE_URL = "https://smith.langchain.com"
 # Safety cap against an org with unbounded query volume turning a stats
 # request into an unbounded fetch — good enough for a v1 admin dashboard.
@@ -47,7 +55,10 @@ LANGSMITH_APP_BASE_URL = "https://smith.langchain.com"
 # SDK forwards `limit` straight through as the /runs/query page size with no
 # internal chunking, and the API rejects anything over LANGSMITH_PAGE_SIZE.
 MAX_RUNS_PER_QUERY = 5000
-LANGSMITH_PAGE_SIZE = 100
+# Downvoted answers whose text is read ahead: the 20 shown, and those that follow as they are reviewed.
+ANSWERS_READ_AHEAD = 40
+# How long the panels of one page load share the runs they downloaded.
+SHARE_RUNS_SECONDS = 60
 
 
 class AdminError(Exception):
@@ -69,7 +80,25 @@ class UserBreakdownStats:
 def _langsmith_client() -> Client:
     # Cached for the same reason the ChatOpenAI clients are elsewhere in this
     # codebase — reuse the HTTP connection pool instead of a fresh one per call.
-    return Client(api_key=settings.langsmith_api_key)
+    return Client(
+        api_key=settings.langsmith_api_key,
+        session=TimedSession(),
+        timeout_ms=(3_000, 15_000),
+        # Waits as long as a 429 asks for, so callers should go through admin_cache.
+        retry_config=Retry(
+            total=2,
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=None,
+            backoff_factor=0.5,
+            raise_on_status=False,
+        ),
+    )
+
+
+@lru_cache
+def _project_id() -> str:
+    # The SDK looks a project name up again for every query.
+    return str(_langsmith_client().read_project(project_name=settings.langsmith_project).id)
 
 
 def _tenant_filter(tenant_id: str) -> str:
@@ -121,64 +150,95 @@ def _latency_histogram(latencies_s: list[float]) -> list[LatencyBucketRow]:
     ]
 
 
-def _feedback_stats(client: Client, run_ids: list[str]) -> tuple[int, float]:
-    """Returns (feedback_count, positive_rate) for the given run_ids' "user_score" feedback.
+def _ratings(rows: list[RunRecord]) -> tuple[int, float]:
+    """Returns (feedback_count, positive_rate).
 
     A run can be rated more than once (see feedback_service.py's known v1
     gap — a reload doesn't know a run was already rated) — every submission
     counts individually here, same as LangSmith's own feedback tab does.
     """
-    if not run_ids:
-        return 0, 0.0
+    count = sum(row.rating_count for row in rows)
+    return count, (sum(row.positive_count for row in rows) / count if count else 0.0)
 
-    entries = list(
-        islice(
-            client.list_feedback(run_ids=run_ids, feedback_key=[FEEDBACK_KEY]),
-            MAX_RUNS_PER_QUERY,
-        )
+
+@dataclass
+class _SharedRuns:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    fetched_at: float = float("-inf")
+    since: datetime | None = None
+    rows: list[RunRecord] = field(default_factory=list)  # newest first
+
+
+_shared_runs: defaultdict[str, _SharedRuns] = defaultdict(_SharedRuns)
+
+
+def _fetch_runs(tenant_id: str, since: datetime) -> list[RunRecord]:
+    """The organization's runs from LangSmith, newest first.
+
+    The panels of a page ask for the same runs over different periods. Each
+    waits for the one before it and downloads only the older runs it lacks,
+    because separate downloads exceed LangSmith's rate limit.
+    """
+    shared = _shared_runs[tenant_id]
+    with shared.lock:
+        if time.monotonic() - shared.fetched_at > SHARE_RUNS_SECONDS:
+            shared.since, shared.rows = None, []
+        if shared.since is None or since < shared.since:
+            run_filter = _tenant_filter(tenant_id)
+            if shared.since is not None:
+                run_filter = f'and({run_filter}, lt(start_time, "{shared.since.isoformat()}"))'
+            rows = _langsmith_client().list_runs(
+                project_id=_project_id(), filter=run_filter, start_time=since, select=RUN_FIELDS
+            )
+            older = islice(rows, max(0, MAX_RUNS_PER_QUERY - len(shared.rows)))
+            shared.rows = shared.rows + [run_history_service.to_record(row) for row in older]
+            if shared.since is None:
+                shared.fetched_at = time.monotonic()
+            shared.since = since
+        return [row for row in shared.rows if row.start_time >= since]
+
+
+def _summarize_runs(
+    tenant_id: str,
+    name: str,
+    window: timedelta,
+    summarize: Callable[[list[RunRecord]], T],
+    result_type: Any,
+    **params: Any,
+) -> T:
+    """`summarize` applied to the runs of the last `window`. `params` are the other values it depends on."""
+    rows = run_history_service.read(tenant_id, datetime.now(timezone.utc) - window, MAX_RUNS_PER_QUERY)
+    if rows is not None:
+        return summarize(rows)
+    return admin_cache.get(
+        tenant_id,
+        name,
+        {"days": window.days, **params},
+        lambda: summarize(_fetch_runs(tenant_id, datetime.now(timezone.utc) - window)),
+        result_type,
     )
-    if not entries:
-        return 0, 0.0
-
-    positive = sum(1 for entry in entries if entry.score)
-    return len(entries), positive / len(entries)
 
 
 def get_org_stats(tenant_id: str, days: int = 7) -> OrgStatsResponse:
-    client = _langsmith_client()
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    return _summarize_runs(tenant_id, "stats", timedelta(days=days), _org_stats, OrgStatsResponse)
 
-    rows = list(
-        islice(
-            client.list_runs(
-                project_name=settings.langsmith_project,
-                filter=_tenant_filter(tenant_id),
-                start_time=since,
-                select=["id", "start_time", "end_time", "total_cost", "status", "extra"],
-            ),
-            MAX_RUNS_PER_QUERY,
-        )
-    )
 
+def _org_stats(rows: list[RunRecord]) -> OrgStatsResponse:
     query_count = len(rows)
-    error_count = sum(1 for row in rows if row.status == "error")
-    total_cost = sum(float(row.total_cost or 0) for row in rows)
-    latencies_s = [
-        (row.end_time - row.start_time).total_seconds()
-        for row in rows
-        if row.start_time is not None and row.end_time is not None
-    ]
+    error_count = sum(1 for row in rows if row.is_error)
+    total_cost = sum(row.total_cost for row in rows)
+    latencies_s = [(row.end_time - row.start_time).total_seconds() for row in rows if row.end_time is not None]
     avg_latency_s, p50_latency_s, p95_latency_s, p99_latency_s = _latency_stats(latencies_s)
     latency_histogram = _latency_histogram(latencies_s)
-    feedback_count, feedback_positive_rate = _feedback_stats(client, [str(row.id) for row in rows])
+    feedback_count, feedback_positive_rate = _ratings(rows)
 
     # cache_hit is only tagged once _run_rag_pipeline reaches the lookup
     # (i.e. not on a guardrail-blocked query, which returns before that
     # point) — the denominator is runs that actually got a cache verdict,
     # not every run in the window.
-    cache_rows = [row for row in rows if (row.extra or {}).get("metadata", {}).get("cache_hit") is not None]
-    cache_hits = [row for row in cache_rows if (row.extra or {}).get("metadata", {}).get("cache_hit")]
-    cache_misses = [row for row in cache_rows if not (row.extra or {}).get("metadata", {}).get("cache_hit")]
+    cache_rows = [row for row in rows if row.cache_hit is not None]
+    cache_hits = [row for row in cache_rows if row.cache_hit]
+    cache_misses = [row for row in cache_rows if not row.cache_hit]
 
     cache_hit_count = len(cache_hits)
     cache_hit_rate = (cache_hit_count / len(cache_rows)) if cache_rows else 0.0
@@ -188,7 +248,7 @@ def get_org_stats(tenant_id: str, days: int = 7) -> OrgStatsResponse:
     # runs, estimated from what this org's own actual misses cost on
     # average in the same window. 0 with no miss data yet to estimate from
     # (rather than guessing), not because caching saved nothing.
-    miss_total_cost = sum(float(row.total_cost or 0) for row in cache_misses)
+    miss_total_cost = sum(row.total_cost for row in cache_misses)
     avg_miss_cost = (miss_total_cost / len(cache_misses)) if cache_misses else 0.0
     estimated_cost_saved = avg_miss_cost * cache_hit_count
 
@@ -222,43 +282,36 @@ def get_feedback_trend(tenant_id: str, weeks: int = 8) -> list[FeedbackTrendPoin
     directly as a trend rather than requiring someone to have written down
     last week's number themselves.
     """
-    client = _langsmith_client()
-    now = datetime.now(timezone.utc)
-    since = now - timedelta(weeks=weeks)
-
-    rows = list(
-        islice(
-            client.list_runs(
-                project_name=settings.langsmith_project,
-                filter=_tenant_filter(tenant_id),
-                start_time=since,
-                select=["id", "start_time"],
-            ),
-            MAX_RUNS_PER_QUERY,
-        )
+    return _summarize_runs(
+        tenant_id,
+        "feedback-trend",
+        timedelta(weeks=weeks),
+        lambda rows: _feedback_trend(rows, weeks),
+        list[FeedbackTrendPoint],
     )
 
+
+def _feedback_trend(rows: list[RunRecord], weeks: int) -> list[FeedbackTrendPoint]:
+    now = datetime.now(timezone.utc)
     # Bucketed by "how many whole 7-day periods before now", not calendar
     # weeks — consistent with how every other lookback here (`days`) is
     # already a rolling window ending now, not calendar-aligned.
-    buckets: dict[int, list[str]] = defaultdict(list)
+    buckets: dict[int, list[RunRecord]] = defaultdict(list)
     for row in rows:
-        if row.start_time is None:
-            continue
         week_index = min((now - row.start_time).days // 7, weeks - 1)
-        buckets[week_index].append(str(row.id))
+        buckets[week_index].append(row)
 
     points = []
     for week_index in range(weeks - 1, -1, -1):
-        run_ids = buckets.get(week_index, [])
-        feedback_count, positive_rate = _feedback_stats(client, run_ids) if run_ids else (0, 0.0)
+        week_rows = buckets.get(week_index, [])
+        feedback_count, positive_rate = _ratings(week_rows)
         week_end = now - timedelta(days=7 * week_index)
         week_start = week_end - timedelta(days=7)
         points.append(
             FeedbackTrendPoint(
                 week_start=week_start,
                 week_end=week_end,
-                query_count=len(run_ids),
+                query_count=len(week_rows),
                 feedback_count=feedback_count,
                 feedback_positive_rate=positive_rate,
             )
@@ -271,7 +324,7 @@ def get_recent_errors(tenant_id: str, limit: int = 20) -> list[ErrorRow]:
 
     rows = list(
         client.list_runs(
-            project_name=settings.langsmith_project,
+            project_id=_project_id(),
             filter=_tenant_filter(tenant_id),
             error=True,
             select=["id", "error", "start_time", "app_path"],
@@ -299,31 +352,19 @@ def get_user_breakdown(tenant_id: str, days: int = 7) -> dict[str, UserBreakdown
     fetches every tenant-scoped run once (same base filter as
     get_org_stats) and groups by the user_id metadata client-side instead.
     """
-    client = _langsmith_client()
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-
-    rows = list(
-        islice(
-            client.list_runs(
-                project_name=settings.langsmith_project,
-                filter=_tenant_filter(tenant_id),
-                start_time=since,
-                select=["start_time", "end_time", "total_cost", "extra"],
-            ),
-            MAX_RUNS_PER_QUERY,
-        )
+    return _summarize_runs(
+        tenant_id, "users", timedelta(days=days), _user_breakdown, dict[str, UserBreakdownStats]
     )
 
+
+def _user_breakdown(rows: list[RunRecord]) -> dict[str, UserBreakdownStats]:
     breakdown: dict[str, UserBreakdownStats] = {}
     for row in rows:
-        metadata = (row.extra or {}).get("metadata", {}) or {}
-        user_id = metadata.get("user_id") or "unknown"
-        stats = breakdown.setdefault(user_id, UserBreakdownStats())
+        stats = breakdown.setdefault(row.user_id or "unknown", UserBreakdownStats())
         stats.query_count += 1
-        stats.total_cost += float(row.total_cost or 0)
-        if row.start_time is not None and row.end_time is not None:
+        stats.total_cost += row.total_cost
+        if row.end_time is not None:
             stats.latencies_s.append((row.end_time - row.start_time).total_seconds())
-
     return breakdown
 
 
@@ -344,36 +385,26 @@ def get_knowledge_gaps(tenant_id: str, days: int = 30, limit: int = 20) -> list[
     two different gaps rather than one. Good enough to point an admin at
     the right area; not a semantic-similarity clustering pass.
     """
-    client = _langsmith_client()
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-
-    rows = list(
-        islice(
-            client.list_runs(
-                project_name=settings.langsmith_project,
-                filter=_tenant_filter(tenant_id),
-                start_time=since,
-                select=["start_time", "extra", "inputs"],
-            ),
-            MAX_RUNS_PER_QUERY,
-        )
+    return _summarize_runs(
+        tenant_id,
+        "knowledge-gaps",
+        timedelta(days=days),
+        lambda rows: _knowledge_gaps(rows, limit),
+        list[KnowledgeGapRow],
+        limit=limit,
     )
 
+
+def _knowledge_gaps(rows: list[RunRecord], limit: int) -> list[KnowledgeGapRow]:
     gaps: dict[str, dict] = {}
     for row in rows:
-        metadata = (row.extra or {}).get("metadata", {}) or {}
-        if metadata.get("strong_source_count", metadata.get("source_count")) != 0:
-            continue  # not tagged (e.g. guardrail-blocked) or found something — not a gap
-
-        query_text = (row.inputs or {}).get("query", "").strip()
-        if not query_text:
+        if not row.gap_question:
             continue
-
-        key = query_text.lower()
-        entry = gaps.setdefault(key, {"query": query_text, "count": 0, "last_asked": row.start_time})
+        entry = gaps.setdefault(
+            row.gap_question.lower(), {"query": row.gap_question, "count": 0, "last_asked": row.start_time}
+        )
         entry["count"] += 1
-        if row.start_time is not None and (entry["last_asked"] is None or row.start_time > entry["last_asked"]):
-            entry["last_asked"] = row.start_time
+        entry["last_asked"] = max(entry["last_asked"], row.start_time)
 
     ranked = sorted(gaps.values(), key=lambda entry: (entry["count"], entry["last_asked"]), reverse=True)
     return [
@@ -387,7 +418,7 @@ def _answer_texts(client: Client, run_ids: list[str]) -> dict[str, str]:
     if not run_ids:
         return {}
     rows = client.list_runs(
-        project_name=settings.langsmith_project, id=run_ids, select=["id", "outputs"], limit=len(run_ids)
+        project_id=_project_id(), id=run_ids, select=["id", "outputs"], limit=len(run_ids)
     )
     # The pipeline is a generator, so its output is the list of (kind, payload) events.
     return {
@@ -398,40 +429,58 @@ def _answer_texts(client: Client, run_ids: list[str]) -> dict[str, str]:
 
 def get_live_quality(tenant_id: str, days: int = 7, limit: int = 20) -> LiveQualityResponse:
     """Scores that online_eval_service attached to a sample of live answers."""
+    return admin_cache.get(
+        tenant_id,
+        "live-quality",
+        {"days": days, "limit": limit},
+        lambda: _load_live_quality(tenant_id, days, limit),
+        LiveQualityResponse,
+    )
+
+
+def _load_live_quality(tenant_id: str, days: int, limit: int) -> LiveQualityResponse:
     client = _langsmith_client()
     rows = islice(
         client.list_runs(
-            project_name=settings.langsmith_project,
-            filter=_tenant_filter(tenant_id),
+            project_id=_project_id(),
+            filter=f'and({_tenant_filter(tenant_id)}, eq(feedback_key, "{GROUNDED_KEY}"))',
             start_time=datetime.now(timezone.utc) - timedelta(days=days),
-            select=["id", "start_time", "extra", "inputs", "app_path"],
+            select=["id", "start_time", "inputs", "app_path", "feedback_stats"],
         ),
         MAX_RUNS_PER_QUERY,
     )
-    sampled = {str(row.id): row for row in rows if ((row.extra or {}).get("metadata") or {}).get(SAMPLED_TAG)}
-
-    scores: dict[str, dict[str, bool]] = defaultdict(dict)
-    unsupported: dict[str, list[str]] = {}
-    run_ids = list(sampled)
-    for start in range(0, len(run_ids), LANGSMITH_PAGE_SIZE):
-        for entry in client.list_feedback(
-            run_ids=run_ids[start : start + LANGSMITH_PAGE_SIZE],
-            feedback_key=[GROUNDED_KEY, RELEVANT_KEY, ANSWERED_KEY],
-        ):
-            scores[str(entry.run_id)][entry.key] = bool(entry.score)
-            if entry.key == GROUNDED_KEY and entry.comment:
-                unsupported[str(entry.run_id)] = json.loads(entry.comment)
+    sampled = {str(row.id): row for row in rows}
+    scores = {
+        run_id: {
+            key: bool(row.feedback_stats[key]["avg"])
+            for key in (GROUNDED_KEY, RELEVANT_KEY, ANSWERED_KEY)
+            if key in row.feedback_stats
+        }
+        for run_id, row in sampled.items()
+    }
 
     def rate(key: str) -> float | None:
         values = [s[key] for s in scores.values() if key in s]
         return sum(values) / len(values) if values else None
 
+    def is_flagged(run_id: str) -> bool:
+        return scores[run_id].get(GROUNDED_KEY) is False or scores[run_id].get(RELEVANT_KEY) is False
+
+    shown = sorted(scores, key=lambda run_id: (is_flagged(run_id), sampled[run_id].start_time), reverse=True)[:limit]
+
+    # The unsupported claims are in the comments, which are needed only for the answers shown.
+    unsupported: dict[str, list[str]] = {}
+    ungrounded = [run_id for run_id in shown if scores[run_id].get(GROUNDED_KEY) is False]
+    if ungrounded:
+        for entry in client.list_feedback(run_ids=ungrounded, feedback_key=[GROUNDED_KEY]):
+            if entry.comment:
+                unsupported[str(entry.run_id)] = json.loads(entry.comment)
+
     issues: dict[str, list[str]] = {}
-    for run_id, score in scores.items():
+    for run_id in shown:
         issues[run_id] = [f"Not supported by the documents: {claim}" for claim in unsupported.get(run_id, [])]
-        if score.get(RELEVANT_KEY) is False:
+        if scores[run_id].get(RELEVANT_KEY) is False:
             issues[run_id].append("Does not address the question")
-    shown = sorted(scores, key=lambda run_id: (bool(issues[run_id]), sampled[run_id].start_time), reverse=True)[:limit]
     answers = _answer_texts(client, shown)
 
     return LiveQualityResponse(
@@ -460,18 +509,42 @@ def get_downvoted_answers(
     tenant_id: str, days: int = 30, limit: int = 20, exclude: Collection[str] = ()
 ) -> list[DownvotedAnswer]:
     """Answers whose latest rating is a thumbs down, newest first."""
+    answers = admin_cache.get(
+        tenant_id,
+        "downvoted",
+        {"days": days},
+        lambda: _load_downvoted_answers(tenant_id, days, exclude),
+        list[DownvotedAnswer],
+    )
+    # Not part of what is cached, so that a reviewed answer leaves the list at once.
+    shown = [answer for answer in answers if answer.run_id not in exclude][:limit]
+    missing = sorted(answer.run_id for answer in shown if not answer.answer)
+    if missing:
+        texts = admin_cache.get(
+            tenant_id,
+            "answers",
+            {"ids": ",".join(missing)},
+            lambda: _answer_texts(_langsmith_client(), missing),
+            dict[str, str],
+        )
+        shown = [answer.model_copy(update={"answer": answer.answer or texts.get(answer.run_id, "")}) for answer in shown]
+    return shown
+
+
+def _load_downvoted_answers(tenant_id: str, days: int, reviewed: Collection[str]) -> list[DownvotedAnswer]:
+    """All of them, but with the answer's text only for the newest that are not reviewed yet."""
     client = _langsmith_client()
     was_downvoted = f'eq(feedback_key, "{FEEDBACK_KEY}"), eq(feedback_score, 0)'
     rows = islice(
         client.list_runs(
-            project_name=settings.langsmith_project,
+            project_id=_project_id(),
             filter=f"and({_tenant_filter(tenant_id)}, {was_downvoted})",
             start_time=datetime.now(timezone.utc) - timedelta(days=days),
             select=["id", "start_time", "inputs"],
         ),
         MAX_RUNS_PER_QUERY,
     )
-    runs = {str(row.id): row for row in rows if str(row.id) not in exclude}
+    runs = {str(row.id): row for row in rows}
 
     # A user can change their mind, and each click adds a rating.
     latest: dict[str, Feedback] = {}
@@ -484,12 +557,12 @@ def get_downvoted_answers(
             if run_id not in latest or entry.created_at > latest[run_id].created_at:
                 latest[run_id] = entry
 
-    shown = sorted(
+    downvoted = sorted(
         (run_id for run_id, entry in latest.items() if not entry.score),
         key=lambda run_id: runs[run_id].start_time,
         reverse=True,
-    )[:limit]
-    answers = _answer_texts(client, shown)
+    )
+    answers = _answer_texts(client, [run_id for run_id in downvoted if run_id not in reviewed][:ANSWERS_READ_AHEAD])
     return [
         DownvotedAnswer(
             run_id=run_id,
@@ -499,7 +572,7 @@ def get_downvoted_answers(
             is_follow_up=bool((runs[run_id].inputs or {}).get("chat_history")),
             asked_at=runs[run_id].start_time,
         )
-        for run_id in shown
+        for run_id in downvoted
     ]
 
 

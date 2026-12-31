@@ -12,8 +12,9 @@ from functools import lru_cache
 from langsmith import Client
 
 from app.core.config import settings
+from app.services import admin_cache, run_history_service
 
-FEEDBACK_KEY = "user_score"
+FEEDBACK_KEY = run_history_service.RATING_KEY
 
 
 class FeedbackError(Exception):
@@ -43,3 +44,5 @@ def submit_feedback(tenant_id: str, run_id: str, is_positive: bool, comment: str
         raise FeedbackError("Run not found.")  # same message as "not found" — no cross-org existence leak
 
     client.create_feedback(run_id=run_id, key=FEEDBACK_KEY, score=is_positive, comment=comment)
+    run_history_service.add_rating(tenant_id, run_id, is_positive)
+    admin_cache.invalidate(tenant_id)

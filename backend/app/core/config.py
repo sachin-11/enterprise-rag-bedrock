@@ -83,6 +83,8 @@ class Settings(BaseModel):
     # read access to the same key to call the LangSmith API directly.
     langsmith_api_key: str = os.getenv("LANGCHAIN_API_KEY", "")
     langsmith_project: str = os.getenv("LANGCHAIN_PROJECT", "enterprise-rag-bedrock")
+    # Logs the duration of each LangSmith request and database query (app/core/timing.py).
+    log_timings: bool = os.getenv("LOG_TIMINGS", "false").lower() == "true"
     invite_signing_key: str = os.getenv("INVITE_SIGNING_KEY", "")
     ses_sender_email: str = os.getenv("SES_SENDER_EMAIL", "")
     frontend_base_url: str = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
@@ -139,6 +141,9 @@ class Settings(BaseModel):
     # Lets admins turn downvoted answers into test cases for scripts/run_eval.py.
     # Needs DATABASE_URL like tickets.
     feedback_cases_enabled: bool = os.getenv("FEEDBACK_CASES_ENABLED", "false").lower() == "true"
+    # Copies run data from LangSmith to Postgres every few minutes, so the admin page opens fast.
+    # Stores questions the documents had no answer to. Needs DATABASE_URL like tickets.
+    run_history_enabled: bool = os.getenv("RUN_HISTORY_ENABLED", "false").lower() == "true"
     # Lets admins share documents with groups of members. Needs DATABASE_URL like tickets.
     # Turning it off again hides documents shared only with a group.
     groups_enabled: bool = os.getenv("GROUPS_ENABLED", "false").lower() == "true"

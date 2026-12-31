@@ -101,37 +101,33 @@ def test_low_quality_alerts_that_tenants_admins_once(monkeypatch, saved):
     assert log.call_args.args[3] == "quality_alert"
 
 
-def test_dashboard_reads_only_sampled_runs_of_the_tenant(monkeypatch):
+def test_dashboard_reads_only_scored_runs_of_the_tenant(monkeypatch):
     now = datetime.now(timezone.utc)
 
-    def run(query, sampled):
-        metadata = {"online_eval": True} if sampled else {}
+    def run(query, grounded):
+        scores = {"online_grounded": grounded, "online_relevant": 1.0, "online_answered": 1.0}
         return SimpleNamespace(
-            id=uuid.uuid4(), start_time=now, extra={"metadata": metadata}, inputs={"query": query}, app_path="/r"
+            id=uuid.uuid4(), start_time=now, inputs={"query": query}, app_path="/r",
+            feedback_stats={key: {"n": 1, "avg": score} for key, score in scores.items()},
         )
 
-    good, bad, unscored, other = run("good", True), run("bad", True), run("pending", True), run("other", False)
-
-    def feedback(row, grounded, comment=None):
-        return [
-            SimpleNamespace(run_id=row.id, key="online_grounded", score=grounded, comment=comment),
-            SimpleNamespace(run_id=row.id, key="online_relevant", score=1, comment=None),
-            SimpleNamespace(run_id=row.id, key="online_answered", score=1, comment=None),
-        ]
+    good, bad = run("good", 1.0), run("bad", 0.0)
 
     client = MagicMock()
     outputs = [
         SimpleNamespace(id=row.id, outputs={"output": [["run_id", "x"], ["sources", []], ["token", text]]})
         for row, text in ((good, "good answer"), (bad, "bad answer"))
     ]
-    client.list_runs.side_effect = [iter([good, bad, unscored, other]), iter(outputs)]
-    client.list_feedback.return_value = iter(feedback(good, 1) + feedback(bad, 0, '["25 days"]'))
+    client.list_runs.side_effect = [iter([good, bad]), iter(outputs)]
+    client.list_feedback.return_value = [SimpleNamespace(run_id=bad.id, comment='["25 days"]')]
     monkeypatch.setattr(admin_service, "_langsmith_client", lambda: client)
 
     result = admin_service.get_live_quality("org-a")
 
-    assert '"org-a"' in client.list_runs.call_args_list[0].kwargs["filter"]
-    assert str(other.id) not in client.list_feedback.call_args.kwargs["run_ids"]
+    query = client.list_runs.call_args_list[0].kwargs["filter"]
+    assert '"org-a"' in query and 'eq(feedback_key, "online_grounded")' in query
+    # The comments are read only for flagged answers.
+    assert client.list_feedback.call_args.kwargs["run_ids"] == [str(bad.id)]
     assert (result.scored_count, result.grounded_rate, result.relevant_rate, result.answered_rate) == (2, 0.5, 1.0, 1.0)
     # Only the scored runs' answers are read, and the flagged one is listed first.
     assert set(client.list_runs.call_args_list[1].kwargs["id"]) == {str(good.id), str(bad.id)}

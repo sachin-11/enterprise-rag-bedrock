@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.core.llm import get_chat_llm
 from app.evaluation.judge import DATA_NOTICE, ask_judge
-from app.services import audit_service
+from app.services import admin_cache, audit_service
 from app.services.bedrock_kb_service import KBRetrievalResult
 from app.services.notification_service import notify_org_admins
 
@@ -121,6 +121,7 @@ async def score_answer(
         if verdict is None:
             return  # the judge failed; an unscored answer must not look like a bad one
         await run_in_threadpool(_save, run_id, verdict)
+        await run_in_threadpool(admin_cache.invalidate, tenant_id)
         await _alert_if_low(tenant_id, run_id, grounded=not verdict.unsupported_claims)
     except Exception:
         logger.warning("Online eval failed (tenant=%s run=%s)", tenant_id, run_id, exc_info=True)

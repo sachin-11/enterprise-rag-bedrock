@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from contextvars import Token
 from contextlib import asynccontextmanager, suppress
 
@@ -24,6 +25,7 @@ from app.api.health import router as health_router
 from app.api.mcp import router as mcp_router
 from app.api.eval_cases import router as eval_cases_router
 from app.api.tickets import router as tickets_router
+from app.core import timing
 from app.core.config import settings
 from app.core.llm import check_fallback_settings
 from app.core.request_context import (
@@ -33,19 +35,19 @@ from app.core.request_context import (
     reset_correlation_id,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
-from app.services import drive_sync_service, google_drive
+from app.services import admin_refresh_service, drive_sync_service, google_drive
 
 logger = logging.getLogger(__name__)
 
 
-async def _sync_drive_folders() -> None:
-    """Checks every minute which folders are due. Each server does; the database lets one take each folder."""
+async def _every_minute(action: Callable[[], None], name: str) -> None:
+    """For jobs that check by themselves what is due. Each server runs them; the database lets one do the work."""
     while True:
         await asyncio.sleep(60)
         try:
-            await run_in_threadpool(drive_sync_service.sync_due_folders)
+            await run_in_threadpool(action)
         except Exception:
-            logger.exception("Checking for due Drive folders failed")
+            logger.exception("%s failed", name)
 
 
 @asynccontextmanager
@@ -56,6 +58,7 @@ async def _lifespan(app: FastAPI):
     # docstring), so a production deploy that forgot to set this would run
     # with the INPUT/OUTPUT guardrail checks quietly doing nothing — loud at
     # startup, not silent, is the point here.
+    timing.configure()
     check_fallback_settings()
     # The default of 40 made questions wait in line from about 50 users asking at once.
     anyio.to_thread.current_default_thread_limiter().total_tokens = settings.worker_threads
@@ -74,12 +77,16 @@ async def _lifespan(app: FastAPI):
         )
     if drive_sync_service.is_enabled():
         google_drive.account_email()  # a broken key should stop the deploy, not every sync
-    drive_sync = asyncio.create_task(_sync_drive_folders()) if drive_sync_service.is_enabled() else None
+    jobs = []
+    if drive_sync_service.is_enabled():
+        jobs.append(asyncio.create_task(_every_minute(drive_sync_service.sync_due_folders, "Drive sync")))
+    if settings.run_history_enabled:
+        jobs.append(asyncio.create_task(_every_minute(admin_refresh_service.refresh, "Admin data refresh")))
     yield
-    if drive_sync:
-        drive_sync.cancel()
+    for job in jobs:
+        job.cancel()
         with suppress(asyncio.CancelledError):
-            await drive_sync
+            await job
 
 
 app = FastAPI(title="Enterprise RAG Bedrock API", lifespan=_lifespan)

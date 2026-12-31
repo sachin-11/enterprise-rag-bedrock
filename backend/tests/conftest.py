@@ -20,3 +20,16 @@ import pytest  # noqa: E402
 def no_spreadsheets(monkeypatch):
     """Chat looks for spreadsheets on every question. Tests that need some replace this."""
     monkeypatch.setattr("app.services.table_question_service.list_tenant_files", lambda tenant_id: [])
+
+
+@pytest.fixture(autouse=True)
+def admin_data(monkeypatch):
+    """No test sees what another one cached, or looks the LangSmith project up."""
+    from app.services import admin_cache, admin_service, run_history_service
+
+    monkeypatch.setattr(admin_cache.settings, "semantic_cache_backend", "memory")
+    monkeypatch.setattr(admin_cache.settings, "run_history_enabled", False)
+    monkeypatch.setattr(admin_service, "_project_id", lambda: "project")
+    monkeypatch.setattr(run_history_service, "_project_id", lambda: "project")
+    admin_cache._memory.clear()
+    admin_service._shared_runs.clear()
